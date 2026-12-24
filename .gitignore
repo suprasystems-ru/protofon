@@ -23,3 +23,6 @@
 /build*.log
 /protofon.exe
 /setup.exe
+# Local test installs
+/_install_test/
+/_probe*/
