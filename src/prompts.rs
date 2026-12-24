@@ -19,7 +19,7 @@ pub const BUILTIN_PROTOCOL: &str = "Ты — секретарь встречи. 
 
 pub fn default_templates() -> Vec<PromptTemplate> {
     vec![
-        PromptTemplate { id: DEFAULT_REFINE_ID.into(), name: "Рефайн текста".into(), body: BUILTIN_REFINE.into(), builtin: true },
+        PromptTemplate { id: DEFAULT_REFINE_ID.into(), name: "Литературная обработка текста".into(), body: BUILTIN_REFINE.into(), builtin: true },
         PromptTemplate { id: DEFAULT_PROTOCOL_ID.into(), name: "Протокол встречи".into(), body: BUILTIN_PROTOCOL.into(), builtin: true },
     ]
 }

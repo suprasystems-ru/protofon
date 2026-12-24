@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PROTOFON</title>
+<title>PROTOFON — транскрибатор и протоколёр встреч</title>
 <style>
   :root{
     --bg-canvas:#1d2021; --bg-crust:#17191a; --bg-panel:#282828; --bg-surface:#32302f;
@@ -113,10 +113,10 @@
     <div><div class="name">PROTOFON</div><div class="sub">транскрибатор · протоколёр встреч</div></div>
   </div>
   <span class="pill" id="phasePill"><span class="dot"></span><span id="phaseText">ОЖИДАНИЕ</span></span>
-  <span class="pill" id="modePill">РЕЖИМ: <b id="modeText">CPU</b></span>
-  <span class="pill ok" id="modelPill">STT: <b id="sttText">GigaAM v4</b></span>
+  <span class="pill" id="modePill">РЕЖИМ: <b id="modeText">ПРОЦЕССОР</b></span>
+  <span class="pill ok" id="modelPill">МОДЕЛЬ STT: <b id="sttText">GigaAM v4</b></span>
   <div class="spacer"></div>
-  <div class="approot" id="appRoot" title="APP_ROOT">APP_ROOT: …</div>
+  <div class="approot" id="appRoot" title="Каталог программы">КАТАЛОГ ПРОГРАММЫ: …</div>
 </header>
 <main class="layout">
   <nav class="side">
@@ -133,39 +133,39 @@
   <section class="content">
     <!-- ===================== ТРАНСКРИБАЦИЯ ===================== -->
     <div class="view active" id="view-record">
-      <h2 class="page-title">Транскрибация в реальном времени<small>потоковый вывод · draft / final · raw / refined</small></h2>
+      <h2 class="page-title">Транскрибация в реальном времени<small>потоковый вывод · черновик / готовая реплика · исходный / уточнённый текст</small></h2>
       <div class="panel">
         <div class="toolbar">
-          <button class="primary" id="btnStart">▶ Старт</button>
+          <button class="primary" id="btnStart">▶ Начать запись</button>
           <button id="btnPause" disabled>❚❚ Пауза</button>
           <button id="btnResume" disabled>▶ Продолжить</button>
-          <button class="danger" id="btnStop" disabled>■ Стоп</button>
+          <button class="danger" id="btnStop" disabled>■ Остановить</button>
           <button class="ghost" id="btnClear">✕ Очистить</button>
           <div class="spacer"></div>
           <div class="radio-row" id="viewToggle">
-            <button data-view="raw" class="on">RAW</button>
-            <button data-view="refined">REFINED</button>
+            <button data-view="raw" class="on" title="Исходный текст">ИСХОДНЫЙ ТЕКСТ</button>
+            <button data-view="refined" title="Уточнённый текст">УТОЧНЁННЫЙ ТЕКСТ</button>
           </div>
-          <button class="ghost small" id="btnExportRaw">↓ Экспорт .md</button>
-          <button class="ghost small" id="btnExportTxt">↓ .txt</button>
+          <button class="ghost small" id="btnExportRaw">↓ Выгрузить в .md</button>
+          <button class="ghost small" id="btnExportTxt">↓ Выгрузить в .txt</button>
         </div>
       </div>
       <div class="transcript" id="transcript">
-        <div class="empty">■ Нажмите «Старт», чтобы начать запись.<br>Речь нарезается на чанки с перекрытием, распознаётся локальным STT и сразу попадает в ленту.</div>
+        <div class="empty">■ Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты с перекрытием, распознаётся локальным STT и сразу попадает в ленту.</div>
       </div>
       <div class="panel">
         <div class="row">
-          <label class="f" style="flex:0 0 150px;"><span>Источник</span>
+          <label class="f" style="flex:0 0 150px;"><span>Источник звука</span>
             <select id="audioSource">
               <option value="mic">Микрофон</option>
-              <option value="loopback">Системный звук (loopback)</option>
+              <option value="loopback">Системный звук</option>
               <option value="both">Микрофон + система</option>
             </select>
           </label>
           <label class="f" style="flex:1;"><span>Устройство ввода</span>
             <select id="inputDevice"><option value="">По умолчанию</option></select>
           </label>
-          <label class="f" style="flex:0 0 150px;"><span>Чанк, мс</span><input type="number" id="chunkMs" min="2000" max="30000" step="500" value="8000" /></label>
+          <label class="f" style="flex:0 0 150px;"><span>Фрагмент, мс</span><input type="number" id="chunkMs" min="2000" max="30000" step="500" value="8000" /></label>
           <label class="f" style="flex:0 0 150px;"><span>Перекрытие, мс</span><input type="number" id="overlapMs" min="0" max="3000" step="100" value="800" /></label>
         </div>
       </div>
@@ -179,17 +179,17 @@
           <label class="f" style="flex:0 0 260px;"><span>Действие / шаблон</span>
             <select id="postPrompt"></select>
           </label>
-          <button class="primary" id="btnRefine">✦ Дополнительно отрефайнить текст</button>
+          <button class="primary" id="btnRefine">✦ Дополнительно обработать текст</button>
           <button id="btnProtocol">📋 Составить протокол встречи</button>
           <div class="spacer"></div>
-          <button class="ghost small" id="btnExportPostMd">↓ Экспорт .md</button>
-          <button class="ghost small" id="btnExportPostTxt">↓ .txt</button>
+          <button class="ghost small" id="btnExportPostMd">↓ Выгрузить в .md</button>
+          <button class="ghost small" id="btnExportPostTxt">↓ Выгрузить в .txt</button>
         </div>
       </div>
       <div class="split" style="flex:1;">
         <div class="col">
           <div class="panel" style="display:flex;flex-direction:column;min-height:0;flex:1;">
-            <h3>Исходный транскрипт (выделите фрагмент)</h3>
+            <h3>Исходный текст встречи (выделите фрагмент для обработки)</h3>
             <textarea id="postSource" class="scroll" style="flex:1;min-height:180px;" placeholder="Текст транскрибации появится здесь после записи…"></textarea>
           </div>
         </div>
@@ -204,16 +204,16 @@
 
     <!-- ===================== СЛОВАРЬ ===================== -->
     <div class="view" id="view-glossary">
-      <h2 class="page-title">Словарь терминов<small>hotwords · пост-замена · глоссарий в промпте LLM</small></h2>
+      <h2 class="page-title">Словарь терминов<small>опорные слова · замена в тексте · глоссарий в промпте LLM</small></h2>
       <div class="panel">
         <div class="row">
           <input type="text" id="newTerm" class="grow" placeholder="Новый термин (например, PROTOFON или Битрикс24)" style="flex:1;" />
-          <button class="primary" id="btnAddTerm">＋ Добавить</button>
-          <button class="ghost small" id="btnImportTerms">Импорт .txt/.csv</button>
-          <button class="ghost small" id="btnExportTermsTxt">Экспорт .txt</button>
-          <button class="ghost small" id="btnExportTermsCsv">Экспорт .csv</button>
+          <button class="primary" id="btnAddTerm">＋ Добавить термин</button>
+          <button class="ghost small" id="btnImportTerms">Импорт из .txt / .csv</button>
+          <button class="ghost small" id="btnExportTermsTxt">Экспорт в .txt</button>
+          <button class="ghost small" id="btnExportTermsCsv">Экспорт в .csv</button>
         </div>
-        <div class="hint" style="margin-top:8px;">Применение: (1) нативные hotwords в STT, если движок поддерживает; (2) детерминированная пост-замена с защитой от ложных срабатываний; (3) передача глоссария в системный промпт LLM.</div>
+        <div class="hint" style="margin-top:8px;">Применение: (1) опорные слова в STT, если движок поддерживает; (2) детерминированная замена в тексте с защитой от ложных срабатываний; (3) передача глоссария в системный промпт LLM.</div>
       </div>
       <div class="panel scroll" style="flex:1;min-height:0;">
         <div id="termsList"></div>
@@ -222,14 +222,14 @@
 
     <!-- ===================== ПРОМПТЫ ===================== -->
     <div class="view" id="view-prompts">
-      <h2 class="page-title">Менеджер промптов<small>переменные {{transcript}} · {{glossary}} · {{date}}</small></h2>
+      <h2 class="page-title">Шаблоны обработки<small>переменные: текст встречи, глоссарий, дата</small></h2>
       <div class="split" style="flex:1;">
         <div class="col" style="flex:0 0 320px;">
           <div class="panel" style="display:flex;flex-direction:column;gap:8px;min-height:0;flex:1;">
-            <h3>Шаблоны</h3>
+            <h3>Список шаблонов</h3>
             <div id="promptsList" class="scroll" style="flex:1;"></div>
             <div class="row">
-              <input type="text" id="newPromptId" placeholder="id (латиницей)" style="flex:1;" />
+              <input type="text" id="newPromptId" placeholder="код шаблона (латиницей)" style="flex:1;" />
               <button class="primary small" id="btnNewPrompt">＋ Новый</button>
             </div>
           </div>
@@ -251,25 +251,25 @@
 
     <!-- ===================== МОДЕЛИ ===================== -->
     <div class="view" id="view-models">
-      <h2 class="page-title">Модели<small>внешние веса не входят в инсталлятор · папка моделей · BYO</small></h2>
+      <h2 class="page-title">Модели<small>внешние веса не входят в дистрибутив · папка моделей · своя модель</small></h2>
       <div class="panel">
         <div class="row">
           <label class="f" style="flex:1;"><span>Папка моделей (скачивание / поиск)</span><input type="text" id="modelsDir" /></label>
           <button id="btnApplyModelsDir">Применить</button>
-          <button class="ghost" id="btnRefreshModels">⟳ Обновить</button>
+          <button class="ghost" id="btnRefreshModels">⟳ Обновить список</button>
         </div>
-        <div class="hint" style="margin-top:8px;">Единственное исключение из Zero-Leak: модели можно хранить в любой внешней папке (например, E:\Models\). Режим BYO — укажите путь к уже имеющейся папке/файлу модели в карточке модели.</div>
+        <div class="hint" style="margin-top:8px;">Единственное исключение из правила «ничего вне папки программы»: модели можно хранить в любой внешней папке (например, E:\Модели\). Своя модель — укажите путь к уже имеющейся папке или файлу модели в карточке модели.</div>
       </div>
       <div class="split" style="flex:1;min-height:0;">
         <div class="col">
           <div class="panel scroll" style="flex:1;min-height:0;">
-            <h3>Каталог для скачивания</h3>
+            <h3>Доступные модели для скачивания</h3>
             <div id="modelsCatalog"></div>
           </div>
         </div>
         <div class="col">
           <div class="panel scroll" style="flex:1;min-height:0;">
-            <h3>Найдено в папке моделей (BYO)</h3>
+            <h3>Найдено в папке моделей</h3>
             <div id="modelsLocal"></div>
           </div>
         </div>
@@ -278,73 +278,73 @@
 
     <!-- ===================== НАСТРОЙКИ ===================== -->
     <div class="view" id="view-settings">
-      <h2 class="page-title">Настройки<small>режим инференса · STT · LLM · аудио</small></h2>
+      <h2 class="page-title">Настройки<small>режим вычислений · STT · LLM · звук</small></h2>
       <div class="split" style="flex:1;min-height:0;">
         <div class="col scroll">
           <div class="panel">
             <h3>Режим инференса</h3>
             <div class="radio-row" id="inferenceToggle">
-              <button data-mode="gpu">GPU</button>
-              <button data-mode="cpu">CPU</button>
-              <button data-mode="hybrid">HYBRID</button>
+              <button data-mode="gpu">ВИДЕОКАРТА</button>
+              <button data-mode="cpu">ПРОЦЕССОР</button>
+              <button data-mode="hybrid">ГИБРИД</button>
             </div>
-            <label class="f" style="margin-top:10px;"><span>Слоёв LLM на GPU (n_gpu_layers: 0=CPU, 999=GPU)</span><input type="number" id="llmGpuLayers" min="0" max="999" value="0" /></label>
+            <label class="f" style="margin-top:10px;"><span>Слоёв LLM на видеокарту (0 — только процессор, 999 — все слои)</span><input type="number" id="llmGpuLayers" min="0" max="999" value="0" /></label>
           </div>
           <div class="panel">
             <h3>STT (распознавание речи)</h3>
             <label class="f"><span>Движок</span>
               <select id="sttEngine">
-                <option value="gigaam">GigaAM v4 (ONNX / MIT)</option>
-                <option value="whisper">Whisper (small / medium / large)</option>
+                <option value="gigaam">GigaAM v4</option>
+                <option value="whisper">Whisper</option>
                 <option value="parakeet">Parakeet</option>
                 <option value="vosk">Vosk</option>
-                <option value="cloud">Облачный STT (HTTP)</option>
+                <option value="cloud">Облачный STT</option>
               </select>
             </label>
-            <label class="f"><span>Путь к папке/файлу модели STT (BYO, пусто — искать в папке моделей)</span><input type="text" id="sttModelPath" /></label>
+            <label class="f"><span>Путь к своей папке или файлу модели STT (пусто — искать в папке моделей)</span><input type="text" id="sttModelPath" /></label>
             <label class="f"><span>Модель Whisper</span>
-              <select id="whisperModel"><option value="small">small</option><option value="medium">medium</option><option value="large">large</option></select>
+              <select id="whisperModel"><option value="small">малая</option><option value="medium">средняя</option><option value="large">большая</option></select>
             </label>
             <div class="row" style="margin-top:8px;">
-              <label class="f"><span>Облачный STT URL</span><input type="text" id="cloudSttUrl" /></label>
-              <label class="f"><span>API-ключ</span><input type="password" id="cloudSttKey" /></label>
+              <label class="f"><span>Адрес облачного STT</span><input type="text" id="cloudSttUrl" /></label>
+              <label class="f"><span>Ключ доступа</span><input type="password" id="cloudSttKey" /></label>
               <label class="f"><span>Модель</span><input type="text" id="cloudSttModel" /></label>
             </div>
           </div>
           <div class="panel">
             <h3>LLM (постобработка)</h3>
             <label class="f"><span>Движок</span>
-              <select id="llmEngine"><option value="local">Локальный llama.cpp (GGUF)</option><option value="cloud">Облачный OpenAI-compatible API</option></select>
+              <select id="llmEngine"><option value="local">Локальный llama.cpp</option><option value="cloud">Облачный сервис, совместимый с OpenAI API</option></select>
             </label>
             <label class="f"><span>Путь к GGUF-файлу / папке модели LLM</span><input type="text" id="llmModelPath" /></label>
             <div class="row" style="margin-top:8px;">
-              <label class="f"><span>Base URL</span><input type="text" id="llmCloudUrl" placeholder="https://api.openai.com/v1" /></label>
-              <label class="f"><span>API-ключ</span><input type="password" id="llmCloudKey" /></label>
+              <label class="f"><span>Адрес сервиса</span><input type="text" id="llmCloudUrl" placeholder="https://api.openai.com/v1" /></label>
+              <label class="f"><span>Ключ доступа</span><input type="password" id="llmCloudKey" /></label>
               <label class="f"><span>Модель</span><input type="text" id="llmCloudModel" /></label>
             </div>
           </div>
           <div class="panel">
             <h3>Аудио и окно буфера</h3>
             <div class="row">
-              <label class="f"><span>Порог VAD</span><input type="number" id="vadThreshold" min="0" max="0.2" step="0.001" value="0.012" /></label>
+              <label class="f"><span>Порог детектора речи</span><input type="number" id="vadThreshold" min="0" max="0.2" step="0.001" value="0.012" /></label>
               <label class="f"><span>Окно буфера, мс</span><input type="number" id="ringMs" min="10000" max="300000" step="5000" value="60000" /></label>
               <label class="f"><span>Текстовый хвост, симв.</span><input type="number" id="tailChars" min="0" max="2000" step="50" value="400" /></label>
-              <label class="f"><span>Hotwords/биасинг</span><select id="hotwordsEnabled"><option value="true">Включён</option><option value="false">Выключен</option></select></label>
+              <label class="f"><span>Опорные слова</span><select id="hotwordsEnabled"><option value="true">Включён</option><option value="false">Выключен</option></select></label>
             </div>
           </div>
           <div class="row" style="padding-bottom:12px;">
             <button class="primary" id="btnSaveSettings">💾 Сохранить настройки</button>
-            <span class="hint">Настройки хранятся в &lt;APP_ROOT&gt;/config.toml</span>
+            <span class="hint">Настройки хранятся в файле config.toml в папке программы</span>
           </div>
         </div>
         <div class="col" style="flex:0 0 340px;">
           <div class="panel">
-            <h3>Каталог приложения</h3>
+            <h3>Папка программы</h3>
             <div id="dirsInfo" class="hint" style="font-family:var(--font-mono);font-size:11px;line-height:1.7;"></div>
           </div>
           <div class="panel">
             <h3>О программе</h3>
-            <div class="hint">PROTOFON 1.0.0 · локальный десктоп-транскрибатор и протоколёр встреч на русском языке.<br><br>Zero-Leak Root: конфиги, кэши, логи и временные файлы — только внутри APP_ROOT. Модели — внешние зависимости (GigaAM v4 — MIT и др.), в инсталлятор не входят.</div>
+            <div class="hint">PROTOFON 1.0.0 · локальный настольный транскрибатор и протоколёр встреч на русском языке.<br><br>Ничего не записывается за пределы папки программы: настройки, кэши, журналы и временные файлы — только внутри неё. Модели — внешние зависимости (GigaAM v4 — лицензия MIT и др.), в дистрибутив не входят.</div>
           </div>
         </div>
       </div>
@@ -352,13 +352,13 @@
   </section>
 </main>
 <div class="statusbar">
-  <span>ФАЗА: <b id="sbPhase">ожидание</b></span>
+  <span>СОСТОЯНИЕ: <b id="sbPhase">ожидание</b></span>
   <span>ВРЕМЯ: <b id="sbTime">00:00</b></span>
-  <span>RAM: <b id="sbRam">0 МБ</b></span>
-  <span>VRAM: <b id="sbVram">0 МБ</b></span>
+  <span>ПАМЯТЬ: <b id="sbRam">0 МБ</b></span>
+  <span>ВИДЕОПАМЯТЬ: <b id="sbVram">0 МБ</b></span>
   <span>БУФЕР: <b id="sbBuf">0 / 0 мс</b></span>
   <span>АУДИО: <span class="meter"><i id="sbLevel"></i></span> <b id="sbRms">0.000</b></span>
-  <span>ГОТОВО РЕПЛИК: <b id="sbSegs">0</b></span>
+  <span>ГОТОВЫХ РЕПЛИК: <b id="sbSegs">0</b></span>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -414,7 +414,7 @@
     const segs = (st && st.segments) || [];
     const box = $("#transcript");
     if (!segs.length && !(st && st.draft)) {
-      box.innerHTML = '<div class="empty">■ Нажмите «Старт», чтобы начать запись.<br>Речь нарезается на чанки с перекрытием, распознаётся локальным STT и сразу попадает в ленту.</div>';
+      box.innerHTML = '<div class="empty">■ Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты с перекрытием, распознаётся локальным STT и сразу попадает в ленту.</div>';
       return;
     }
     box.innerHTML = segs.map(s => {
@@ -424,7 +424,7 @@
         '<div class="t">' + fmtMs(s.start_ms) + '</div>' +
         '<div class="spk">' + esc(s.speaker || "Спикер 1") + '</div>' +
         '<div class="txt">' + esc(text) + '</div>' +
-        '<div class="status ' + esc(s.status) + '">' + (isRef ? "refined" : esc(s.status)) + '</div>' +
+        '<div class="status ' + esc(s.status) + '">' + (isRef ? "уточнённая" : (s.status === "final" ? "готовая" : "черновик")) + '</div>' +
         '</div>';
     }).join("");
     box.scrollTop = box.scrollHeight;
@@ -442,12 +442,12 @@
     const pill = $("#phasePill");
     pill.classList.remove("rec", "warn", "ok");
     let label = "ОЖИДАНИЕ";
-    if (p === "recording") { pill.classList.add("rec"); label = "ЗАПИСЬ"; }
+    if (p === "recording") { pill.classList.add("rec"); label = "ИДЁТ ЗАПИСЬ"; }
     else if (p === "paused") { pill.classList.add("warn"); label = "ПАУЗА"; }
-    else if (p === "postprocessing") { pill.classList.add("warn"); label = "ПОСТОБРАБОТКА"; }
+    else if (p === "postprocessing") { pill.classList.add("warn"); label = "ОБРАБОТКА LLM"; }
     else { pill.classList.add("ok"); }
     $("#phaseText").textContent = label;
-    $("#sbPhase").textContent = label.toLowerCase();
+    $("#sbPhase").textContent = ({idle:"ожидание", recording:"идёт запись", paused:"пауза", postprocessing:"обработка LLM"})[p] || label.toLowerCase();
     $("#btnStart").disabled = p === "recording";
     $("#btnPause").disabled = p !== "recording";
     $("#btnResume").disabled = p !== "paused";
@@ -548,7 +548,7 @@
   });
   $("#newTerm").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btnAddTerm").click(); });
   $("#btnImportTerms").addEventListener("click", async () => {
-    const p = prompt("Путь к файлу .txt/.csv для импорта:");
+    const p = prompt("Путь к файлу .txt или .csv для импорта:");
     if (!p) return;
     const r = await call("glossary_import", { path: p });
     if (r.ok) { const l = await call("glossary_list", {}); terms = l.terms || []; renderTerms(); toast(r.message); } else toast(r.error, true);
@@ -565,7 +565,7 @@
   // ===== Промпты =====
   function renderPrompts(){
     const box = $("#promptsList");
-    box.innerHTML = prompts.map(p => '<div class="list-item" style="cursor:pointer;" data-id="' + esc(p.id) + '"><div><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.id) + (p.builtin ? " · встроенный" : "") + '</div></div>' + (p.builtin ? '<span class="badge amber">built-in</span>' : '<span class="badge">custom</span>') + '</div>').join("");
+    box.innerHTML = prompts.map(p => '<div class="list-item" style="cursor:pointer;" data-id="' + esc(p.id) + '"><div><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.id) + (p.builtin ? " · встроенный" : "") + '</div></div>' + (p.builtin ? '<span class="badge amber">встроенный</span>' : '<span class="badge">свой</span>') + '</div>').join("");
     box.querySelectorAll("[data-id]").forEach(el => el.addEventListener("click", () => selectPrompt(el.dataset.id)));
     if (!selectedPromptId && prompts.length) selectPrompt(prompts[0].id);
   }
@@ -580,8 +580,8 @@
   }
   $("#btnNewPrompt").addEventListener("click", () => {
     const id = ($("#newPromptId").value || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "_");
-    if (!id) { toast("Введите id шаблона", true); return; }
-    if (prompts.some(p => p.id === id)) { toast("Шаблон с таким id уже есть", true); return; }
+    if (!id) { toast("Введите код шаблона", true); return; }
+    if (prompts.some(p => p.id === id)) { toast("Шаблон с таким кодом уже есть", true); return; }
     prompts.push({ id, name: id, body: "Ты — помощник. Обработай текст на русском языке.\n\nДата: {{date}}\n{{glossary}}\n\n{{transcript}}", builtin: false });
     $("#newPromptId").value = "";
     renderPrompts();
@@ -615,7 +615,7 @@
     $("#modelsCatalog").innerHTML = cat.map(m =>
       '<div class="list-item"><div><div class="nm">' + esc(m.name) + ' <span class="badge ' + (m.kind === "llm" ? "mcp" : "amber") + '">' + esc(m.kind.toUpperCase()) + '</span></div>' +
       '<div class="meta">' + esc(m.description) + '</div><div class="meta">Лицензия: ' + esc(m.license || "—") + ' · ~' + esc(m.size_mb) + ' МБ</div></div>' +
-      '<div class="row">' + (m.url ? '<button class="primary small" data-dl="' + esc(m.url) + '" data-name="' + esc(m.id + ".bin") + '" data-sub="' + esc(m.target_subdir) + '">↓ Скачать</button>' : '<span class="meta">URL не задан — BYO</span>') + '</div></div>'
+      '<div class="row">' + (m.url ? '<button class="primary small" data-dl="' + esc(m.url) + '" data-name="' + esc(m.id + ".bin") + '" data-sub="' + esc(m.target_subdir) + '">↓ Скачать</button>' : '<span class="meta">ссылка не задана — укажите свою модель</span>') + '</div></div>'
     ).join("");
     $("#modelsCatalog").querySelectorAll("[data-dl]").forEach(b => b.addEventListener("click", async () => {
       b.disabled = true; b.textContent = "⏳ загрузка…";
@@ -624,7 +624,7 @@
       if (r2.ok) toast("Скачано: " + r2.path); else toast(r2.error, true);
     }));
     $("#modelsLocal").innerHTML = local.length ? local.map(m =>
-      '<div class="list-item"><div><div class="nm">' + esc(m.name) + ' <span class="badge">' + esc(m.kind.toUpperCase()) + '</span></div><div class="meta">' + esc(m.description) + '</div></div>' +
+      '<div class="list-item"><div><div class="nm">' + esc(m.name) + ' <span class="badge">' + (m.kind === "llm" ? "LLM" : "STT") + '</span></div><div class="meta">' + esc(m.description) + '</div></div>' +
       '<div class="row">' + (m.kind === "llm" ? '<button class="small" data-llm="' + esc(m.name) + '">Выбрать LLM</button>' : '<button class="small" data-stt="' + esc(m.name) + '">Выбрать STT</button>') + '</div></div>'
     ).join("") : '<div class="empty">В папке моделей ничего не найдено.</div>';
     $("#modelsLocal").querySelectorAll("[data-llm]").forEach(b => b.addEventListener("click", async () => {
@@ -659,7 +659,7 @@
     $("#llmCloudUrl").value = cfg.llm_cloud_url || "";
     $("#llmCloudKey").value = cfg.llm_cloud_key || "";
     $("#llmCloudModel").value = cfg.llm_cloud_model || "";
-    $("#vadThreshold").value = cfg.vad_threshold || 0.012;
+    $("#vadThreshold").value = (+(cfg.vad_threshold || 0.012)).toFixed(3);
     $("#ringMs").value = cfg.ring_ms || 60000;
     $("#tailChars").value = cfg.tail_chars || 400;
     $("#hotwordsEnabled").value = String(!!cfg.hotwords_enabled);
@@ -668,7 +668,7 @@
   $$("#inferenceToggle button").forEach(b => b.addEventListener("click", () => {
     $$("#inferenceToggle button").forEach(x => x.classList.toggle("on", x === b));
     const mode = b.dataset.mode;
-    $("#modeText").textContent = mode.toUpperCase();
+    $("#modeText").textContent = ({gpu:"ВИДЕОКАРТА", cpu:"ПРОЦЕССОР", hybrid:"ГИБРИД"})[mode] || mode.toUpperCase();
     if (mode === "gpu") $("#llmGpuLayers").value = 999;
     if (mode === "cpu") $("#llmGpuLayers").value = 0;
     if (mode === "hybrid") $("#llmGpuLayers").value = 20;
@@ -692,7 +692,7 @@
   async function init(){
     boot = await call("boot", {});
     if (!boot || !boot.ok) { toast("Ошибка запуска", true); return; }
-    $("#appRoot").textContent = "APP_ROOT: " + boot.app_root;
+    $("#appRoot").textContent = "КАТАЛОГ ПРОГРАММЫ: " + boot.app_root;
     $("#appRoot").title = boot.app_root;
     const cfg = boot.config;
     terms = boot.glossary || [];
@@ -701,8 +701,8 @@
     $("#audioSource").value = cfg.audio_source || "mic";
     $("#chunkMs").value = cfg.chunk_ms || 8000;
     $("#overlapMs").value = cfg.overlap_ms || 800;
-    $("#modeText").textContent = (cfg.inference_mode || "cpu").toUpperCase();
-    $("#sttText").textContent = (cfg.stt_engine || "gigaam").toUpperCase();
+    $("#modeText").textContent = ({gpu:"ВИДЕОКАРТА", cpu:"ПРОЦЕССОР", hybrid:"ГИБРИД"})[cfg.inference_mode || "cpu"] || (cfg.inference_mode || "cpu").toUpperCase();
+    $("#sttText").textContent = ({gigaam:"GigaAM v4", whisper:"Whisper", parakeet:"Parakeet", vosk:"Vosk", cloud:"Облачный STT"})[cfg.stt_engine || "gigaam"] || (cfg.stt_engine || "gigaam");
     $("#modelsDir").value = cfg.models_dir || "";
     const postSel = $("#postPrompt");
     postSel.innerHTML = prompts.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>").join("");
