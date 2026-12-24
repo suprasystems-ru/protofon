@@ -1,0 +1,5 @@
+2026/12/24-17:18:53.836 35b4 Creating DB D:\AI\PROTOFON\_install_test\cache\webview\Default\EdgeCoupons/coupons_data.db since it was missing.
+2026/12/24-17:18:53.917 35b4 Delete type=3 #1
+2026/12/24-17:18:54.072 1074 Level-0 table #5: started
+2026/12/24-17:18:54.094 1074 Level-0 table #5: 683273 bytes OK
+2026/12/24-17:18:54.096 1074 Delete type=0 #3

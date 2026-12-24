@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PROTOFON</title>
+<style>
+  :root{
+    --bg-canvas:#1d2021; --bg-crust:#17191a; --bg-panel:#282828; --bg-surface:#32302f;
+    --bg-elevated:#3c3836; --bg-hover:#44403d;
+    --border-subtle:#3c3836; --border-strong:#504945; --border-active:#d79921;
+    --text-primary:#ebdbb2; --text-secondary:#bdae93; --text-muted:#928374; --text-inverse:#1d2021;
+    --accent-amber:#fe8019; --accent-gold:#fabd2f; --accent-bpmn:#fe8019; --accent-uml:#83a598;
+    --accent-er:#b8bb26; --accent-sketch:#d3869b; --accent-mcp:#8ec07c; --accent-danger:#fb4934;
+    --font-ui:'Segoe UI',system-ui,sans-serif; --font-mono:'Cascadia Code','Consolas',monospace;
+    --radius-sm:2px; --radius-md:3px;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-ui);font-size:13px;overflow:hidden;}
+  body{display:flex;flex-direction:column;}
+  header.top{display:flex;align-items:center;gap:16px;padding:10px 16px;background:var(--bg-crust);border-bottom:1px solid var(--border-subtle);}
+  .logo{display:flex;align-items:center;gap:10px;}
+  .logo .mark{width:26px;height:26px;border:2px solid var(--accent-amber);display:grid;place-items:center;font-family:var(--font-mono);font-weight:700;color:var(--accent-amber);font-size:13px;letter-spacing:-1px;box-shadow:0 0 12px rgba(254,128,25,.25) inset;}
+  .logo .name{font-family:var(--font-mono);font-size:15px;letter-spacing:3px;font-weight:700;}
+  .logo .sub{font-family:var(--font-mono);font-size:10px;color:var(--text-muted);letter-spacing:1px;text-transform:uppercase;}
+  .pill{font-family:var(--font-mono);font-size:11px;padding:3px 9px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-secondary);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}
+  .pill .dot{width:7px;height:7px;border-radius:50%;background:var(--text-muted);}
+  .pill.rec .dot{background:var(--accent-danger);box-shadow:0 0 8px var(--accent-danger);animation:pulse 1.2s infinite;}
+  .pill.ok .dot{background:var(--accent-mcp);}
+  .pill.warn .dot{background:var(--accent-gold);}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .spacer{flex:1;}
+  .approot{font-family:var(--font-mono);font-size:11px;color:var(--text-muted);max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  main.layout{flex:1;display:flex;min-height:0;}
+  nav.side{width:196px;background:var(--bg-crust);border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;padding:10px 0;gap:2px;flex-shrink:0;}
+  nav.side .item{display:flex;align-items:center;gap:10px;padding:10px 16px;color:var(--text-secondary);cursor:pointer;border-left:2px solid transparent;font-size:12.5px;letter-spacing:.3px;user-select:none;}
+  nav.side .item:hover{background:var(--bg-surface);color:var(--text-primary);}
+  nav.side .item.active{background:var(--bg-panel);color:var(--accent-amber);border-left-color:var(--accent-amber);}
+  nav.side .item .ic{width:18px;text-align:center;font-family:var(--font-mono);font-size:12px;color:var(--text-muted);}
+  nav.side .item.active .ic{color:var(--accent-amber);}
+  nav.side .group-label{padding:14px 16px 4px;font-family:var(--font-mono);font-size:10px;letter-spacing:1.5px;color:var(--text-muted);text-transform:uppercase;}
+  section.content{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;}
+  .view{display:none;flex:1;min-height:0;overflow:auto;padding:16px 18px;}
+  .view.active{display:flex;flex-direction:column;gap:12px;}
+  h2.page-title{margin:0;font-size:18px;font-weight:600;letter-spacing:.2px;}
+  h2.page-title small{display:block;font-family:var(--font-mono);font-size:10.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--text-muted);margin-top:4px;font-weight:400;}
+  .panel{background:var(--bg-panel);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:12px 14px;}
+  .panel h3{margin:0 0 8px;font-family:var(--font-mono);font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--text-secondary);font-weight:600;}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+  .grow{flex:1;min-width:0;}
+  button{font-family:var(--font-ui);font-size:12.5px;padding:8px 14px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-elevated);color:var(--text-primary);cursor:pointer;transition:background .12s,border-color .12s;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;}
+  button:hover:not(:disabled){background:var(--bg-hover);border-color:var(--accent-gold);}
+  button:disabled{opacity:.42;cursor:not-allowed;}
+  button.primary{background:var(--accent-amber);border-color:var(--accent-amber);color:var(--text-inverse);font-weight:600;}
+  button.primary:hover:not(:disabled){background:var(--accent-gold);border-color:var(--accent-gold);}
+  button.danger{border-color:var(--accent-danger);color:var(--accent-danger);background:transparent;}
+  button.danger:hover:not(:disabled){background:rgba(251,73,52,.12);}
+  button.ghost{background:transparent;}
+  button.small{padding:5px 10px;font-size:11.5px;}
+  input[type=text],input[type=password],input[type=number],select,textarea{background:var(--bg-surface);border:1px solid var(--border-subtle);color:var(--text-primary);border-radius:var(--radius-sm);padding:7px 9px;font-family:var(--font-ui);font-size:12.5px;outline:none;width:100%;}
+  input:focus,select:focus,textarea:focus{border-color:var(--accent-amber);box-shadow:0 0 0 1px rgba(254,128,25,.25);}
+  textarea{font-family:var(--font-mono);font-size:12px;line-height:1.5;resize:vertical;}
+  label.f{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--text-secondary);flex:1;min-width:180px;}
+  label.f span{font-family:var(--font-mono);font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text-muted);}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .transcript{flex:1;min-height:0;overflow:auto;background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:12px 14px;}
+  .seg{display:grid;grid-template-columns:70px 92px 1fr;gap:10px;padding:8px 4px;border-bottom:1px dashed var(--border-subtle);}
+  .seg:last-child{border-bottom:none;}
+  .seg .t{font-family:var(--font-mono);font-size:11px;color:var(--accent-uml);padding-top:2px;}
+  .seg .spk{font-family:var(--font-mono);font-size:11px;color:var(--text-muted);}
+  .seg .txt{font-size:14px;line-height:1.55;color:var(--text-primary);}
+  .seg .status{grid-column:3;font-family:var(--font-mono);font-size:10px;letter-spacing:1px;text-transform:uppercase;margin-top:2px;}
+  .seg .status.final{color:var(--accent-mcp);}
+  .seg .status.draft{color:var(--accent-gold);}
+  .seg.refined .txt{color:var(--accent-gold);}
+  .empty{color:var(--text-muted);font-size:12.5px;text-align:center;padding:40px 10px;font-family:var(--font-mono);}
+  .statusbar{display:flex;align-items:center;gap:14px;padding:7px 16px;background:var(--bg-crust);border-top:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:11px;color:var(--text-muted);flex-wrap:wrap;}
+  .statusbar b{color:var(--text-secondary);font-weight:500;}
+  .meter{width:88px;height:6px;background:var(--bg-elevated);border-radius:1px;overflow:hidden;display:inline-block;vertical-align:middle;}
+  .meter i{display:block;height:100%;background:linear-gradient(90deg,var(--accent-mcp),var(--accent-gold));width:0%;transition:width .2s;}
+  table.grid{width:100%;border-collapse:collapse;}
+  table.grid th{text-align:left;font-family:var(--font-mono);font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--text-muted);padding:6px 8px;border-bottom:1px solid var(--border-strong);}
+  table.grid td{padding:6px 8px;border-bottom:1px dashed var(--border-subtle);font-size:12.5px;vertical-align:middle;}
+  .badge{font-family:var(--font-mono);font-size:10px;padding:2px 6px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-secondary);}
+  .badge.amber{border-color:var(--accent-amber);color:var(--accent-amber);}
+  .badge.mcp{border-color:var(--accent-mcp);color:var(--accent-mcp);}
+  .toast{position:fixed;right:18px;bottom:46px;background:var(--bg-elevated);border:1px solid var(--border-strong);border-left:3px solid var(--accent-amber);padding:10px 14px;border-radius:var(--radius-md);font-size:12.5px;max-width:360px;z-index:50;opacity:0;transform:translateY(6px);transition:opacity .15s,transform .15s;pointer-events:none;}
+  .toast.show{opacity:1;transform:none;}
+  .toast.err{border-left-color:var(--accent-danger);}
+  .split{display:flex;gap:12px;min-height:0;}
+  .split > *{min-width:0;}
+  .col{display:flex;flex-direction:column;gap:10px;flex:1;}
+  .list-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);margin-bottom:6px;background:var(--bg-surface);}
+  .list-item .nm{font-size:12.5px;}
+  .list-item .meta{font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);}
+  .radio-row{display:flex;gap:6px;}
+  .radio-row button{padding:6px 11px;font-family:var(--font-mono);font-size:11px;letter-spacing:.5px;}
+  .radio-row button.on{border-color:var(--accent-amber);color:var(--accent-amber);background:rgba(254,128,25,.10);}
+  .hint{font-size:11.5px;color:var(--text-muted);line-height:1.5;}
+  .kbd{font-family:var(--font-mono);font-size:10px;border:1px solid var(--border-strong);border-radius:2px;padding:0 4px;color:var(--text-secondary);}
+  .scroll{overflow:auto;min-height:0;}
+  .postout{white-space:pre-wrap;font-size:13.5px;line-height:1.6;}
+  ::-webkit-scrollbar{width:9px;height:9px;}
+  ::-webkit-scrollbar-thumb{background:var(--bg-elevated);border-radius:4px;}
+  ::-webkit-scrollbar-thumb:hover{background:var(--border-strong);}
+  ::-webkit-scrollbar-track{background:var(--bg-crust);}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo">
+    <div class="mark">P</div>
+    <div><div class="name">PROTOFON</div><div class="sub">транскрибатор · протоколёр встреч</div></div>
+  </div>
+  <span class="pill" id="phasePill"><span class="dot"></span><span id="phaseText">ОЖИДАНИЕ</span></span>
+  <span class="pill" id="modePill">РЕЖИМ: <b id="modeText">CPU</b></span>
+  <span class="pill ok" id="modelPill">STT: <b id="sttText">GigaAM v4</b></span>
+  <div class="spacer"></div>
+  <div class="approot" id="appRoot" title="APP_ROOT">APP_ROOT: …</div>
+</header>
+<main class="layout">
+  <nav class="side">
+    <div class="group-label">Запись</div>
+    <div class="item active" data-view="record"><span class="ic">◉</span>Транскрибация</div>
+    <div class="group-label">Обработка</div>
+    <div class="item" data-view="post"><span class="ic">✦</span>Постобработка LLM</div>
+    <div class="item" data-view="glossary"><span class="ic">≡</span>Словарь терминов</div>
+    <div class="item" data-view="prompts"><span class="ic">¶</span>Промпты</div>
+    <div class="group-label">Ресурсы</div>
+    <div class="item" data-view="models"><span class="ic">⬡</span>Модели</div>
+    <div class="item" data-view="settings"><span class="ic">⚙</span>Настройки</div>
+  </nav>
+  <section class="content">
+    <!-- ===================== ТРАНСКРИБАЦИЯ ===================== -->
+    <div class="view active" id="view-record">
+      <h2 class="page-title">Транскрибация в реальном времени<small>потоковый вывод · draft / final · raw / refined</small></h2>
+      <div class="panel">
+        <div class="toolbar">
+          <button class="primary" id="btnStart">▶ Старт</button>
+          <button id="btnPause" disabled>❚❚ Пауза</button>
+          <button id="btnResume" disabled>▶ Продолжить</button>
+          <button class="danger" id="btnStop" disabled>■ Стоп</button>
+          <button class="ghost" id="btnClear">✕ Очистить</button>
+          <div class="spacer"></div>
+          <div class="radio-row" id="viewToggle">
+            <button data-view="raw" class="on">RAW</button>
+            <button data-view="refined">REFINED</button>
+          </div>
+          <button class="ghost small" id="btnExportRaw">↓ Экспорт .md</button>
+          <button class="ghost small" id="btnExportTxt">↓ .txt</button>
+        </div>
+      </div>
+      <div class="transcript" id="transcript">
+        <div class="empty">■ Нажмите «Старт», чтобы начать запись.<br>Речь нарезается на чанки с перекрытием, распознаётся локальным STT и сразу попадает в ленту.</div>
+      </div>
+      <div class="panel">
+        <div class="row">
+          <label class="f" style="flex:0 0 150px;"><span>Источник</span>
+            <select id="audioSource">
+              <option value="mic">Микрофон</option>
+              <option value="loopback">Системный звук (loopback)</option>
+              <option value="both">Микрофон + система</option>
+            </select>
+          </label>
+          <label class="f" style="flex:1;"><span>Устройство ввода</span>
+            <select id="inputDevice"><option value="">По умолчанию</option></select>
+          </label>
+          <label class="f" style="flex:0 0 150px;"><span>Чанк, мс</span><input type="number" id="chunkMs" min="2000" max="30000" step="500" value="8000" /></label>
+          <label class="f" style="flex:0 0 150px;"><span>Перекрытие, мс</span><input type="number" id="overlapMs" min="0" max="3000" step="100" value="800" /></label>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== ПОСТОБРАБОТКА ===================== -->
+    <div class="view" id="view-post">
+      <h2 class="page-title">Постобработка через LLM<small>STT выгружается · запускается LLM · протокол встречи</small></h2>
+      <div class="panel">
+        <div class="row">
+          <label class="f" style="flex:0 0 260px;"><span>Действие / шаблон</span>
+            <select id="postPrompt"></select>
+          </label>
+          <button class="primary" id="btnRefine">✦ Дополнительно отрефайнить текст</button>
+          <button id="btnProtocol">📋 Составить протокол встречи</button>
+          <div class="spacer"></div>
+          <button class="ghost small" id="btnExportPostMd">↓ Экспорт .md</button>
+          <button class="ghost small" id="btnExportPostTxt">↓ .txt</button>
+        </div>
+      </div>
+      <div class="split" style="flex:1;">
+        <div class="col">
+          <div class="panel" style="display:flex;flex-direction:column;min-height:0;flex:1;">
+            <h3>Исходный транскрипт (выделите фрагмент)</h3>
+            <textarea id="postSource" class="scroll" style="flex:1;min-height:180px;" placeholder="Текст транскрибации появится здесь после записи…"></textarea>
+          </div>
+        </div>
+        <div class="col">
+          <div class="panel" style="display:flex;flex-direction:column;min-height:0;flex:1;">
+            <h3>Результат LLM</h3>
+            <div class="postout scroll" id="postResult" style="flex:1;min-height:180px;color:var(--text-primary);">— результат появится здесь —</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== СЛОВАРЬ ===================== -->
+    <div class="view" id="view-glossary">
+      <h2 class="page-title">Словарь терминов<small>hotwords · пост-замена · глоссарий в промпте LLM</small></h2>
+      <div class="panel">
+        <div class="row">
+          <input type="text" id="newTerm" class="grow" placeholder="Новый термин (например, PROTOFON или Битрикс24)" style="flex:1;" />
+          <button class="primary" id="btnAddTerm">＋ Добавить</button>
+          <button class="ghost small" id="btnImportTerms">Импорт .txt/.csv</button>
+          <button class="ghost small" id="btnExportTermsTxt">Экспорт .txt</button>
+          <button class="ghost small" id="btnExportTermsCsv">Экспорт .csv</button>
+        </div>
+        <div class="hint" style="margin-top:8px;">Применение: (1) нативные hotwords в STT, если движок поддерживает; (2) детерминированная пост-замена с защитой от ложных срабатываний; (3) передача глоссария в системный промпт LLM.</div>
+      </div>
+      <div class="panel scroll" style="flex:1;min-height:0;">
+        <div id="termsList"></div>
+      </div>
+    </div>
+
+    <!-- ===================== ПРОМПТЫ ===================== -->
+    <div class="view" id="view-prompts">
+      <h2 class="page-title">Менеджер промптов<small>переменные {{transcript}} · {{glossary}} · {{date}}</small></h2>
+      <div class="split" style="flex:1;">
+        <div class="col" style="flex:0 0 320px;">
+          <div class="panel" style="display:flex;flex-direction:column;gap:8px;min-height:0;flex:1;">
+            <h3>Шаблоны</h3>
+            <div id="promptsList" class="scroll" style="flex:1;"></div>
+            <div class="row">
+              <input type="text" id="newPromptId" placeholder="id (латиницей)" style="flex:1;" />
+              <button class="primary small" id="btnNewPrompt">＋ Новый</button>
+            </div>
+          </div>
+        </div>
+        <div class="col">
+          <div class="panel" style="display:flex;flex-direction:column;gap:8px;min-height:0;flex:1;">
+            <h3 id="promptEditorTitle">Редактор шаблона</h3>
+            <label class="f"><span>Название</span><input type="text" id="promptName" /></label>
+            <textarea id="promptBody" class="scroll" style="flex:1;min-height:240px;"></textarea>
+            <div class="row">
+              <button class="primary" id="btnSavePrompt">💾 Сохранить</button>
+              <button class="danger" id="btnDeletePrompt">Удалить</button>
+              <span class="hint">Встроенные шаблоны можно редактировать, но не удалять.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== МОДЕЛИ ===================== -->
+    <div class="view" id="view-models">
+      <h2 class="page-title">Модели<small>внешние веса не входят в инсталлятор · папка моделей · BYO</small></h2>
+      <div class="panel">
+        <div class="row">
+          <label class="f" style="flex:1;"><span>Папка моделей (скачивание / поиск)</span><input type="text" id="modelsDir" /></label>
+          <button id="btnApplyModelsDir">Применить</button>
+          <button class="ghost" id="btnRefreshModels">⟳ Обновить</button>
+        </div>
+        <div class="hint" style="margin-top:8px;">Единственное исключение из Zero-Leak: модели можно хранить в любой внешней папке (например, E:\Models\). Режим BYO — укажите путь к уже имеющейся папке/файлу модели в карточке модели.</div>
+      </div>
+      <div class="split" style="flex:1;min-height:0;">
+        <div class="col">
+          <div class="panel scroll" style="flex:1;min-height:0;">
+            <h3>Каталог для скачивания</h3>
+            <div id="modelsCatalog"></div>
+          </div>
+        </div>
+        <div class="col">
+          <div class="panel scroll" style="flex:1;min-height:0;">
+            <h3>Найдено в папке моделей (BYO)</h3>
+            <div id="modelsLocal"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== НАСТРОЙКИ ===================== -->
+    <div class="view" id="view-settings">
+      <h2 class="page-title">Настройки<small>режим инференса · STT · LLM · аудио</small></h2>
+      <div class="split" style="flex:1;min-height:0;">
+        <div class="col scroll">
+          <div class="panel">
+            <h3>Режим инференса</h3>
+            <div class="radio-row" id="inferenceToggle">
+              <button data-mode="gpu">GPU</button>
+              <button data-mode="cpu">CPU</button>
+              <button data-mode="hybrid">HYBRID</button>
+            </div>
+            <label class="f" style="margin-top:10px;"><span>Слоёв LLM на GPU (n_gpu_layers: 0=CPU, 999=GPU)</span><input type="number" id="llmGpuLayers" min="0" max="999" value="0" /></label>
+          </div>
+          <div class="panel">
+            <h3>STT (распознавание речи)</h3>
+            <label class="f"><span>Движок</span>
+              <select id="sttEngine">
+                <option value="gigaam">GigaAM v4 (ONNX / MIT)</option>
+                <option value="whisper">Whisper (small / medium / large)</option>
+                <option value="parakeet">Parakeet</option>
+                <option value="vosk">Vosk</option>
+                <option value="cloud">Облачный STT (HTTP)</option>
+              </select>
+            </label>
+            <label class="f"><span>Путь к папке/файлу модели STT (BYO, пусто — искать в папке моделей)</span><input type="text" id="sttModelPath" /></label>
+            <label class="f"><span>Модель Whisper</span>
+              <select id="whisperModel"><option value="small">small</option><option value="medium">medium</option><option value="large">large</option></select>
+            </label>
+            <div class="row" style="margin-top:8px;">
+              <label class="f"><span>Облачный STT URL</span><input type="text" id="cloudSttUrl" /></label>
+              <label class="f"><span>API-ключ</span><input type="password" id="cloudSttKey" /></label>
+              <label class="f"><span>Модель</span><input type="text" id="cloudSttModel" /></label>
+            </div>
+          </div>
+          <div class="panel">
+            <h3>LLM (постобработка)</h3>
+            <label class="f"><span>Движок</span>
+              <select id="llmEngine"><option value="local">Локальный llama.cpp (GGUF)</option><option value="cloud">Облачный OpenAI-compatible API</option></select>
+            </label>
+            <label class="f"><span>Путь к GGUF-файлу / папке модели LLM</span><input type="text" id="llmModelPath" /></label>
+            <div class="row" style="margin-top:8px;">
+              <label class="f"><span>Base URL</span><input type="text" id="llmCloudUrl" placeholder="https://api.openai.com/v1" /></label>
+              <label class="f"><span>API-ключ</span><input type="password" id="llmCloudKey" /></label>
+              <label class="f"><span>Модель</span><input type="text" id="llmCloudModel" /></label>
+            </div>
+          </div>
+          <div class="panel">
+            <h3>Аудио и окно буфера</h3>
+            <div class="row">
+              <label class="f"><span>Порог VAD</span><input type="number" id="vadThreshold" min="0" max="0.2" step="0.001" value="0.012" /></label>
+              <label class="f"><span>Окно буфера, мс</span><input type="number" id="ringMs" min="10000" max="300000" step="5000" value="60000" /></label>
+              <label class="f"><span>Текстовый хвост, симв.</span><input type="number" id="tailChars" min="0" max="2000" step="50" value="400" /></label>
+              <label class="f"><span>Hotwords/биасинг</span><select id="hotwordsEnabled"><option value="true">Включён</option><option value="false">Выключен</option></select></label>
+            </div>
+          </div>
+          <div class="row" style="padding-bottom:12px;">
+            <button class="primary" id="btnSaveSettings">💾 Сохранить настройки</button>
+            <span class="hint">Настройки хранятся в &lt;APP_ROOT&gt;/config.toml</span>
+          </div>
+        </div>
+        <div class="col" style="flex:0 0 340px;">
+          <div class="panel">
+            <h3>Каталог приложения</h3>
+            <div id="dirsInfo" class="hint" style="font-family:var(--font-mono);font-size:11px;line-height:1.7;"></div>
+          </div>
+          <div class="panel">
+            <h3>О программе</h3>
+            <div class="hint">PROTOFON 1.0.0 · локальный десктоп-транскрибатор и протоколёр встреч на русском языке.<br><br>Zero-Leak Root: конфиги, кэши, логи и временные файлы — только внутри APP_ROOT. Модели — внешние зависимости (GigaAM v4 — MIT и др.), в инсталлятор не входят.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<div class="statusbar">
+  <span>ФАЗА: <b id="sbPhase">ожидание</b></span>
+  <span>ВРЕМЯ: <b id="sbTime">00:00</b></span>
+  <span>RAM: <b id="sbRam">0 МБ</b></span>
+  <span>VRAM: <b id="sbVram">0 МБ</b></span>
+  <span>БУФЕР: <b id="sbBuf">0 / 0 мс</b></span>
+  <span>АУДИО: <span class="meter"><i id="sbLevel"></i></span> <b id="sbRms">0.000</b></span>
+  <span>ГОТОВО РЕПЛИК: <b id="sbSegs">0</b></span>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+  let boot = null;
+  let currentView = "raw";
+  let pending = new Map();
+  let seq = 1;
+  let prompts = [];
+  let selectedPromptId = null;
+  let postText = "";
+  let terms = [];
+
+  function toast(msg, isErr){
+    const t = $("#toast");
+    t.textContent = msg;
+    t.className = "toast show" + (isErr ? " err" : "");
+    clearTimeout(t._h);
+    t._h = setTimeout(() => { t.className = "toast"; }, 3200);
+  }
+
+  function call(cmd, args){
+    return fetch("/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd, args: args || {} }) })
+      .then(r => r.json())
+      .catch(e => ({ ok: false, error: "Ошибка связи с ядром: " + e }));
+  }
+
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+  // ===== Навигация =====
+  $$("nav.side .item").forEach(it => it.addEventListener("click", () => {
+    $$("nav.side .item").forEach(x => x.classList.toggle("active", x === it));
+    const v = it.dataset.view;
+    $$(".view").forEach(x => x.classList.toggle("active", x.id === "view-" + v));
+    if (v === "post") refreshPostSource();
+    if (v === "models") refreshModels();
+    if (v === "glossary") renderTerms();
+  }));
+
+  // ===== Транскрибация =====
+  $$("#viewToggle button").forEach(b => b.addEventListener("click", () => {
+    $$("#viewToggle button").forEach(x => x.classList.toggle("on", x === b));
+    currentView = b.dataset.view;
+    renderSegments();
+  }));
+
+  function renderSegments(){
+    const st = boot && boot.state;
+    const segs = (st && st.segments) || [];
+    const box = $("#transcript");
+    if (!segs.length && !(st && st.draft)) {
+      box.innerHTML = '<div class="empty">■ Нажмите «Старт», чтобы начать запись.<br>Речь нарезается на чанки с перекрытием, распознаётся локальным STT и сразу попадает в ленту.</div>';
+      return;
+    }
+    box.innerHTML = segs.map(s => {
+      const isRef = currentView === "refined" && s.refined;
+      const text = isRef ? s.refined : s.raw;
+      return '<div class="seg ' + (isRef ? "refined" : "") + '">' +
+        '<div class="t">' + fmtMs(s.start_ms) + '</div>' +
+        '<div class="spk">' + esc(s.speaker || "Спикер 1") + '</div>' +
+        '<div class="txt">' + esc(text) + '</div>' +
+        '<div class="status ' + esc(s.status) + '">' + (isRef ? "refined" : esc(s.status)) + '</div>' +
+        '</div>';
+    }).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function fmtMs(ms){
+    const t = Math.floor((ms || 0) / 1000);
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    const p = (n) => String(n).padStart(2, "0");
+    return h > 0 ? p(h) + ":" + p(m) + ":" + p(s) : p(m) + ":" + p(s);
+  }
+
+  function setPhase(phase){
+    const p = (phase || "idle").toLowerCase();
+    const pill = $("#phasePill");
+    pill.classList.remove("rec", "warn", "ok");
+    let label = "ОЖИДАНИЕ";
+    if (p === "recording") { pill.classList.add("rec"); label = "ЗАПИСЬ"; }
+    else if (p === "paused") { pill.classList.add("warn"); label = "ПАУЗА"; }
+    else if (p === "postprocessing") { pill.classList.add("warn"); label = "ПОСТОБРАБОТКА"; }
+    else { pill.classList.add("ok"); }
+    $("#phaseText").textContent = label;
+    $("#sbPhase").textContent = label.toLowerCase();
+    $("#btnStart").disabled = p === "recording";
+    $("#btnPause").disabled = p !== "recording";
+    $("#btnResume").disabled = p !== "paused";
+    $("#btnStop").disabled = !(p === "recording" || p === "paused");
+  }
+
+  function applyState(st){
+    if (!st) return;
+    boot.state = st;
+    setPhase(st.phase);
+    renderSegments();
+    $("#sbTime").textContent = fmtMs(st.elapsed_ms);
+    $("#sbRam").textContent = (st.ram_mb || 0).toFixed(0) + " МБ";
+    $("#sbVram").textContent = (st.vram_mb || 0).toFixed(0) + " МБ";
+    $("#sbBuf").textContent = (st.buffer_ms || 0) + " / " + (st.buffer_capacity_ms || 0) + " мс";
+    const lvl = Math.min(1, (st.rms || 0) / 0.15);
+    $("#sbLevel").style.width = Math.round(lvl * 100) + "%";
+    $("#sbRms").textContent = (st.rms || 0).toFixed(3);
+    $("#sbSegs").textContent = (st.segments || []).length;
+    if (st.error) toast(st.error, true);
+  }
+
+  async function pollState(){
+    if (!boot) return;
+    const r = await call("state", {});
+    if (r && r.ok !== false) applyState(r);
+  }
+  setInterval(pollState, 500);
+
+  $("#btnStart").addEventListener("click", async () => {
+    await saveAudioQuick();
+    const r = await call("start", {});
+    if (!r.ok) toast(r.error, true); else { toast(r.message); refreshState(); }
+  });
+  $("#btnPause").addEventListener("click", async () => { const r = await call("pause", {}); if (r.ok) toast(r.message); else toast(r.error, true); refreshState(); });
+  $("#btnResume").addEventListener("click", async () => { const r = await call("resume", {}); if (!r.ok) toast(r.error, true); refreshState(); });
+  $("#btnStop").addEventListener("click", async () => { const r = await call("stop", {}); if (r.ok) toast(r.message); else toast(r.error, true); refreshState(); });
+  $("#btnClear").addEventListener("click", async () => { const r = await call("clear", {}); if (r.ok) { toast("Очищено"); refreshState(); } });
+
+  async function saveAudioQuick(){
+    const args = { audio_source: $("#audioSource").value, input_device: $("#inputDevice").value, chunk_ms: parseInt($("#chunkMs").value || "8000", 10), overlap_ms: parseInt($("#overlapMs").value || "800", 10) };
+    await call("save_config", args);
+  }
+
+  async function refreshState(){
+    const r = await call("state", {});
+    if (r && r.ok !== false) applyState(r);
+  }
+
+  $("#btnExportRaw").addEventListener("click", () => doExport("transcript", currentView, "md"));
+  $("#btnExportTxt").addEventListener("click", () => doExport("transcript", currentView, "txt"));
+  async function doExport(kind, view, format, text, title){
+    const r = await call("export", { kind, view, format, text: text || "", title: title || "Транскрипция" });
+    if (r.ok) toast("Экспортировано: " + r.path); else toast(r.error, true);
+  }
+
+  // ===== Постобработка =====
+  function refreshPostSource(){
+    const st = boot && boot.state;
+    if (st && st.segments && st.segments.length) {
+      const ta = $("#postSource");
+      if (!ta.value.trim()) ta.value = st.segments.map(s => "[" + fmtMs(s.start_ms) + "] " + (s.speaker || "Спикер 1") + ": " + (currentView === "refined" && s.refined ? s.refined : s.raw)).join("\n");
+    }
+  }
+
+  async function runPost(promptId, btn){
+    const ta = $("#postSource");
+    const sel = ta.value.substring(ta.selectionStart, ta.selectionEnd);
+    const source = sel && sel.trim() ? sel : ta.value;
+    if (!source.trim()) { toast("Нет текста для обработки", true); return; }
+    btn.disabled = true;
+    $("#postResult").textContent = "⏳ LLM обрабатывает текст…";
+    const r = await call("postprocess", { prompt_id: promptId, view: currentView, selection: source });
+    btn.disabled = false;
+    if (r.ok) { postText = r.text; $("#postResult").textContent = r.text; toast("Готово"); }
+    else { $("#postResult").textContent = "— ошибка —"; toast(r.error, true); }
+  }
+  $("#btnRefine").addEventListener("click", (e) => runPost($("#postPrompt").value || "refine", e.currentTarget));
+  $("#btnProtocol").addEventListener("click", (e) => runPost("protocol", e.currentTarget));
+  $("#btnExportPostMd").addEventListener("click", () => doExport("post", currentView, "md", $("#postResult").textContent === "— результат появится здесь —" ? postText : $("#postResult").textContent, "Протокол встречи"));
+  $("#btnExportPostTxt").addEventListener("click", () => doExport("post", currentView, "txt", $("#postResult").textContent === "— результат появится здесь —" ? postText : $("#postResult").textContent, "Протокол встречи"));
+
+  // ===== Словарь =====
+  function renderTerms(){
+    const box = $("#termsList");
+    if (!terms.length) { box.innerHTML = '<div class="empty">Словарь пуст. Добавьте термины — они будут учтены в STT, пост-замене и промпте LLM.</div>'; return; }
+    box.innerHTML = terms.map((t, i) => '<div class="list-item"><div class="nm">' + esc(t) + '</div><div class="row"><span class="meta">#' + (i + 1) + '</span><button class="ghost small" data-del="' + esc(t) + '">Удалить</button></div></div>').join("");
+    box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+      const r = await call("glossary_remove", { term: b.dataset.del });
+      if (r.ok) { terms = terms.filter(x => x !== b.dataset.del); renderTerms(); toast("Термин удалён"); }
+    }));
+  }
+  $("#btnAddTerm").addEventListener("click", async () => {
+    const v = $("#newTerm").value.trim();
+    if (!v) return;
+    const r = await call("glossary_add", { term: v });
+    if (r.ok) { terms.push(v); $("#newTerm").value = ""; renderTerms(); toast("Термин добавлен"); } else toast(r.error, true);
+  });
+  $("#newTerm").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btnAddTerm").click(); });
+  $("#btnImportTerms").addEventListener("click", async () => {
+    const p = prompt("Путь к файлу .txt/.csv для импорта:");
+    if (!p) return;
+    const r = await call("glossary_import", { path: p });
+    if (r.ok) { const l = await call("glossary_list", {}); terms = l.terms || []; renderTerms(); toast(r.message); } else toast(r.error, true);
+  });
+  $("#btnExportTermsTxt").addEventListener("click", () => exportTerms("txt"));
+  $("#btnExportTermsCsv").addEventListener("click", () => exportTerms("csv"));
+  async function exportTerms(fmt){
+    const p = prompt("Куда сохранить (полный путь):", boot && boot.app_root ? boot.app_root + "\\glossary." + fmt : "glossary." + fmt);
+    if (!p) return;
+    const r = await call("glossary_export", { path: p, format: fmt });
+    if (r.ok) toast("Экспортировано: " + p); else toast(r.error, true);
+  }
+
+  // ===== Промпты =====
+  function renderPrompts(){
+    const box = $("#promptsList");
+    box.innerHTML = prompts.map(p => '<div class="list-item" style="cursor:pointer;" data-id="' + esc(p.id) + '"><div><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.id) + (p.builtin ? " · встроенный" : "") + '</div></div>' + (p.builtin ? '<span class="badge amber">built-in</span>' : '<span class="badge">custom</span>') + '</div>').join("");
+    box.querySelectorAll("[data-id]").forEach(el => el.addEventListener("click", () => selectPrompt(el.dataset.id)));
+    if (!selectedPromptId && prompts.length) selectPrompt(prompts[0].id);
+  }
+  function selectPrompt(id){
+    selectedPromptId = id;
+    const p = prompts.find(x => x.id === id);
+    if (!p) return;
+    $("#promptEditorTitle").textContent = "Редактор шаблона — " + p.name;
+    $("#promptName").value = p.name;
+    $("#promptBody").value = p.body;
+    $("#btnDeletePrompt").disabled = !!p.builtin;
+  }
+  $("#btnNewPrompt").addEventListener("click", () => {
+    const id = ($("#newPromptId").value || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+    if (!id) { toast("Введите id шаблона", true); return; }
+    if (prompts.some(p => p.id === id)) { toast("Шаблон с таким id уже есть", true); return; }
+    prompts.push({ id, name: id, body: "Ты — помощник. Обработай текст на русском языке.\n\nДата: {{date}}\n{{glossary}}\n\n{{transcript}}", builtin: false });
+    $("#newPromptId").value = "";
+    renderPrompts();
+    selectPrompt(id);
+  });
+  $("#btnSavePrompt").addEventListener("click", async () => {
+    if (!selectedPromptId) return;
+    const p = prompts.find(x => x.id === selectedPromptId);
+    if (!p) return;
+    p.name = $("#promptName").value.trim() || p.id;
+    p.body = $("#promptBody").value;
+    const r = await call("prompt_save", p);
+    if (r.ok) { renderPrompts(); toast("Шаблон сохранён"); } else toast(r.error, true);
+  });
+  $("#btnDeletePrompt").addEventListener("click", async () => {
+    if (!selectedPromptId) return;
+    const r = await call("prompt_delete", { id: selectedPromptId });
+    if (r.ok) {
+      prompts = prompts.filter(p => p.id !== selectedPromptId);
+      selectedPromptId = null;
+      renderPrompts();
+      toast("Шаблон удалён");
+    } else toast(r.error, true);
+  });
+
+  // ===== Модели =====
+  async function refreshModels(){
+    const r = await call("models_catalog", {});
+    const cat = r.models || [];
+    const local = r.local || [];
+    $("#modelsCatalog").innerHTML = cat.map(m =>
+      '<div class="list-item"><div><div class="nm">' + esc(m.name) + ' <span class="badge ' + (m.kind === "llm" ? "mcp" : "amber") + '">' + esc(m.kind.toUpperCase()) + '</span></div>' +
+      '<div class="meta">' + esc(m.description) + '</div><div class="meta">Лицензия: ' + esc(m.license || "—") + ' · ~' + esc(m.size_mb) + ' МБ</div></div>' +
+      '<div class="row">' + (m.url ? '<button class="primary small" data-dl="' + esc(m.url) + '" data-name="' + esc(m.id + ".bin") + '" data-sub="' + esc(m.target_subdir) + '">↓ Скачать</button>' : '<span class="meta">URL не задан — BYO</span>') + '</div></div>'
+    ).join("");
+    $("#modelsCatalog").querySelectorAll("[data-dl]").forEach(b => b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = "⏳ загрузка…";
+      const r2 = await call("model_download", { url: b.dataset.dl, name: b.dataset.name, target_subdir: b.dataset.sub });
+      b.disabled = false; b.textContent = "↓ Скачать";
+      if (r2.ok) toast("Скачано: " + r2.path); else toast(r2.error, true);
+    }));
+    $("#modelsLocal").innerHTML = local.length ? local.map(m =>
+      '<div class="list-item"><div><div class="nm">' + esc(m.name) + ' <span class="badge">' + esc(m.kind.toUpperCase()) + '</span></div><div class="meta">' + esc(m.description) + '</div></div>' +
+      '<div class="row">' + (m.kind === "llm" ? '<button class="small" data-llm="' + esc(m.name) + '">Выбрать LLM</button>' : '<button class="small" data-stt="' + esc(m.name) + '">Выбрать STT</button>') + '</div></div>'
+    ).join("") : '<div class="empty">В папке моделей ничего не найдено.</div>';
+    $("#modelsLocal").querySelectorAll("[data-llm]").forEach(b => b.addEventListener("click", async () => {
+      const p = ($("#modelsDir").value.replace(/\\+$/, "")) + "\\" + b.dataset.llm;
+      const r2 = await call("set_llm_model", { path: p });
+      if (r2.ok) toast("LLM выбрана: " + p);
+    }));
+    $("#modelsLocal").querySelectorAll("[data-stt]").forEach(b => b.addEventListener("click", async () => {
+      const p = ($("#modelsDir").value.replace(/\\+$/, "")) + "\\" + b.dataset.stt;
+      const r2 = await call("set_stt_model", { path: p, engine: b.dataset.stt.toLowerCase().includes("whisper") ? "whisper" : "gigaam" });
+      if (r2.ok) toast("STT выбрана: " + p);
+    }));
+  }
+  $("#btnApplyModelsDir").addEventListener("click", async () => {
+    const r = await call("set_model_dir", { path: $("#modelsDir").value });
+    if (r.ok) { toast(r.message); refreshModels(); } else toast(r.error, true);
+  });
+  $("#btnRefreshModels").addEventListener("click", refreshModels);
+
+  // ===== Настройки =====
+  function fillSettings(cfg){
+    $("#modelsDir").value = cfg.models_dir || "";
+    $("#llmGpuLayers").value = cfg.llm_gpu_layers || 0;
+    $("#sttEngine").value = cfg.stt_engine || "gigaam";
+    $("#sttModelPath").value = cfg.stt_model_path || "";
+    $("#whisperModel").value = cfg.whisper_model || "medium";
+    $("#cloudSttUrl").value = cfg.cloud_stt_url || "";
+    $("#cloudSttKey").value = cfg.cloud_stt_key || "";
+    $("#cloudSttModel").value = cfg.cloud_stt_model || "";
+    $("#llmEngine").value = cfg.llm_engine || "local";
+    $("#llmModelPath").value = cfg.llm_model_path || "";
+    $("#llmCloudUrl").value = cfg.llm_cloud_url || "";
+    $("#llmCloudKey").value = cfg.llm_cloud_key || "";
+    $("#llmCloudModel").value = cfg.llm_cloud_model || "";
+    $("#vadThreshold").value = cfg.vad_threshold || 0.012;
+    $("#ringMs").value = cfg.ring_ms || 60000;
+    $("#tailChars").value = cfg.tail_chars || 400;
+    $("#hotwordsEnabled").value = String(!!cfg.hotwords_enabled);
+    $$("#inferenceToggle button").forEach(b => b.classList.toggle("on", b.dataset.mode === (cfg.inference_mode || "cpu")));
+  }
+  $$("#inferenceToggle button").forEach(b => b.addEventListener("click", () => {
+    $$("#inferenceToggle button").forEach(x => x.classList.toggle("on", x === b));
+    const mode = b.dataset.mode;
+    $("#modeText").textContent = mode.toUpperCase();
+    if (mode === "gpu") $("#llmGpuLayers").value = 999;
+    if (mode === "cpu") $("#llmGpuLayers").value = 0;
+    if (mode === "hybrid") $("#llmGpuLayers").value = 20;
+  }));
+  $("#btnSaveSettings").addEventListener("click", async () => {
+    const mode = ($$("#inferenceToggle button.on")[0] || {}).dataset ? $$("#inferenceToggle button.on")[0].dataset.mode : "cpu";
+    const args = {
+      models_dir: $("#modelsDir").value, inference_mode: mode, llm_gpu_layers: parseInt($("#llmGpuLayers").value || "0", 10),
+      stt_engine: $("#sttEngine").value, stt_model_path: $("#sttModelPath").value, whisper_model: $("#whisperModel").value,
+      cloud_stt_url: $("#cloudSttUrl").value, cloud_stt_key: $("#cloudSttKey").value, cloud_stt_model: $("#cloudSttModel").value,
+      llm_engine: $("#llmEngine").value, llm_model_path: $("#llmModelPath").value,
+      llm_cloud_url: $("#llmCloudUrl").value, llm_cloud_key: $("#llmCloudKey").value, llm_cloud_model: $("#llmCloudModel").value,
+      vad_threshold: parseFloat($("#vadThreshold").value || "0.012"), ring_ms: parseInt($("#ringMs").value || "60000", 10),
+      tail_chars: parseInt($("#tailChars").value || "400", 10), hotwords_enabled: $("#hotwordsEnabled").value === "true"
+    };
+    const r = await call("save_config", args);
+    if (r.ok) toast("Настройки сохранены"); else toast(r.error, true);
+  });
+
+  // ===== Старт =====
+  async function init(){
+    boot = await call("boot", {});
+    if (!boot || !boot.ok) { toast("Ошибка запуска", true); return; }
+    $("#appRoot").textContent = "APP_ROOT: " + boot.app_root;
+    $("#appRoot").title = boot.app_root;
+    const cfg = boot.config;
+    terms = boot.glossary || [];
+    prompts = boot.prompts || [];
+    fillSettings(cfg);
+    $("#audioSource").value = cfg.audio_source || "mic";
+    $("#chunkMs").value = cfg.chunk_ms || 8000;
+    $("#overlapMs").value = cfg.overlap_ms || 800;
+    $("#modeText").textContent = (cfg.inference_mode || "cpu").toUpperCase();
+    $("#sttText").textContent = (cfg.stt_engine || "gigaam").toUpperCase();
+    $("#modelsDir").value = cfg.models_dir || "";
+    const postSel = $("#postPrompt");
+    postSel.innerHTML = prompts.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>").join("");
+    renderPrompts();
+    renderTerms();
+    applyState(boot.state);
+    $("#dirsInfo").innerHTML =
+      "APP_ROOT: " + esc(boot.app_root) + "<br>config.toml: " + esc(boot.app_root) + "\\config.toml<br>glossary.txt: " + esc(boot.app_root) + "\\glossary.txt<br>prompts: " + esc(boot.app_root) + "\\prompts<br>cache: " + esc(boot.app_root) + "\\cache<br>tmp: " + esc(boot.app_root) + "\\tmp<br>logs: " + esc(boot.app_root) + "\\logs<br>exports: " + esc(boot.app_root) + "\\exports<br>models: " + esc(boot.models_dir);
+    const dev = await call("devices", {});
+    if (dev && dev.mic) {
+      const sel = $("#inputDevice");
+      dev.mic.forEach(d => { const o = document.createElement("option"); o.value = d.id; o.textContent = d.name || d.id; sel.appendChild(o); });
+      if (cfg.input_device) sel.value = cfg.input_device;
+    }
+  }
+  window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api", JSON.stringify({ cmd: "window_closed", args: {} })); } catch (e) {} });
+  init();
+})();
+</script>
+</body>
+</html>

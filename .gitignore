@@ -1,0 +1,25 @@
+# Build artifacts
+/target/
+**/*.pdb
+**/*.log
+
+# Runtime state (Zero-Leak APP_ROOT)
+/cache/
+/tmp/
+/logs/
+/exports/
+/models/
+/engines/
+/config.toml
+/glossary.txt
+/.write_check
+
+# Bench probes and reference clones
+/_probe/
+/_probe2/
+/_probe3/
+/_probe4/
+/_consumo_ref/
+/build*.log
+/protofon.exe
+/setup.exe

@@ -1,0 +1,111 @@
+//! PROTOFON v1.0 — локальный десктоп-транскрибатор и протоколёр встреч (русский язык).
+//! Zero-Leak Root: всё состояние внутри APP_ROOT.
+mod app_root;
+mod audio;
+mod config;
+mod engine;
+mod export;
+mod glossary;
+mod ipc;
+mod llm;
+mod logging;
+mod models;
+mod postprocess;
+mod prompts;
+mod sanitizer;
+mod stt;
+mod util;
+mod webui;
+
+use std::sync::Arc;
+
+fn main() {
+    // 1. Root Resolver + блокирующая проверка прав.
+    let app_root = match app_root::AppRoot::from_exe() {
+        Ok(r) => r,
+        Err(e) => { show_blocking_error(&e); std::process::exit(2); }
+    };
+    if let Err(e) = app_root.ensure_layout() {
+        show_blocking_error(&e);
+        std::process::exit(2);
+    }
+    // 2. Environment Sanitizer до инициализации рантаймов.
+    sanitizer::sanitize(&app_root.root);
+    let log = logging::Logger::new(&app_root.logs());
+    log.info(&format!("Запуск PROTOFON 1.0.0, APP_ROOT={}", app_root.root.display()));
+
+    // 3. Конфигурация, глоссарий, сессия.
+    let cfg = config::Config::load(&app_root.config_path());
+    if !app_root.config_path().exists() { let _ = cfg.save(&app_root.config_path()); }
+    let glossary = glossary::Glossary::load(&app_root.glossary_path());
+    let model_dir = cfg.models_dir_path();
+    let session = engine::Session::new(cfg.clone(), glossary, app_root.root.clone(), model_dir.clone());
+    let ctx: Arc<ipc::Ctx> = Arc::new(ipc::Ctx {
+        shutdown: std::sync::atomic::AtomicBool::new(false),
+        session: std::sync::Mutex::new(session),
+        cfg: std::sync::Mutex::new(cfg),
+        model_dir: std::sync::Mutex::new(model_dir),
+        app_root: app_root.root.clone(),
+    });
+
+    // 4. Локальный HTTP-сервер UI.
+    let port = match webui::start(ctx.clone()) {
+        Ok(p) => p,
+        Err(e) => { show_blocking_error(&e); std::process::exit(3); }
+    };
+    let url = format!("http://127.0.0.1:{port}/");
+    log.info(&format!("UI: {url}"));
+    println!("PROTOFON_UI={url}");
+
+    // 5. Окно приложения: браузер в режиме --app с профилем внутри APP_ROOT\cache.
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--server-only") {
+        log.info("Режим --server-only: без окна");
+        loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+    }
+    if args.iter().any(|a| a == "--headless") {
+        log.info("Режим --headless: окно не открывается");
+        loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+    }
+    let browser = match webui::find_browser() {
+        Some(b) => b,
+        None => { show_blocking_error("Не найден Microsoft Edge или Google Chrome для отображения интерфейса."); std::process::exit(4); }
+    };
+    let profile = app_root.cache().join("webview");
+    let _ = std::fs::create_dir_all(&profile);
+    let mut child = match std::process::Command::new(&browser)
+        .arg(format!("--app={url}"))
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
+        .arg("--disable-sync")
+        .arg("--disable-extensions")
+        .arg("--disable-background-mode")
+        .arg("--disable-component-update")
+        .arg("--disable-background-networking")
+        .arg("--disable-features=Translate,msEdgeSidebarV2,msEdgeSync,msEdgeIdentity,msEdgeProfile,msEdgeFirstRunExperience,msEdgeSignin")
+        .arg("--window-size=1360,880")
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => { show_blocking_error(&format!("Не удалось запустить браузер: {e}")); std::process::exit(4); }
+    };
+    log.info(&format!("Окно приложения запущено ({})", browser.display()));
+    // Ждём сигнала от UI (pagehide -> /api window_closed): окно может быть открыто
+    // как новым процессом браузера, так и существующим (--app в общем профиле).
+    log.info("Ожидание сигнала завершения от UI");
+    while !ctx.shutdown.load(std::sync::atomic::Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let _ = child.kill();
+    log.info("Окно закрыто, завершение");
+}
+
+fn show_blocking_error(msg: &str) {
+    eprintln!("PROTOFON: {msg}");
+    #[link(name = "user32", kind = "raw-dylib")]
+    extern "system" { fn MessageBoxW(hwnd: *mut core::ffi::c_void, text: *const u16, caption: *const u16, ty: u32) -> i32; }
+    let text: Vec<u16> = msg.encode_utf16().chain(Some(0)).collect();
+    let cap: Vec<u16> = "PROTOFON — ошибка".encode_utf16().chain(Some(0)).collect();
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), cap.as_ptr(), 0x10); }
+}

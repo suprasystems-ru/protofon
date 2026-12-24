@@ -1,0 +1,34 @@
+[package]
+name = "protofon"
+version = "1.0.0"
+edition = "2021"
+description = "PROTOFON — локальный транскрибатор и протоколёр встреч на русском языке"
+license = "MIT"
+
+[[bin]]
+name = "protofon"
+path = "src/main.rs"
+
+[[bin]]
+name = "setup"
+path = "src/bin/setup.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[dependencies]
+tao = "0.34"
+wry = { version = "0.52", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+sha2 = "0.10"
+regex = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_Audio", "Win32_System_Threading"] }
+
+[features]
+default = []

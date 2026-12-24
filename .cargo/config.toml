@@ -1,0 +1,10 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  "-C", "linker=rust-lld",
+  "-L", "native=D:\\AI\\MCP-Servers\\web-rastrum\\.runtime\\stublibs",
+  "-L", "native=D:\\AI\\Rust\\libs",
+  "-L", "native=D:\\AI\\PROTOFON\\tools\\rust-shim",
+  "-C", "link-arg=D:\\AI\\Rust\\libs\\crt_compat.lib",
+  "-C", "link-arg=D:\\AI\\PROTOFON\\tools\\rust-shim\\cpp_shim.obj",
+  "-C", "link-arg=ucrtbase.lib",
+]

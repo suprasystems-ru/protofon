@@ -1,0 +1,198 @@
+//! IPC: команды от WebView-интерфейса (JSON) и формирование ответов.
+use serde_json::{json, Value};
+use std::sync::Arc;
+use crate::engine::{self, Phase, Session};
+use crate::config::Config;
+
+pub struct Ctx {
+    pub shutdown: std::sync::atomic::AtomicBool,
+    pub session: std::sync::Mutex<Arc<Session>>,
+    pub cfg: std::sync::Mutex<Config>,
+    pub model_dir: std::sync::Mutex<std::path::PathBuf>,
+    pub app_root: std::path::PathBuf,
+}
+
+impl Ctx {
+    pub fn session(&self) -> Arc<Session> { self.session.lock().unwrap().clone() }
+}
+
+pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
+    let args = payload.get("args").cloned().unwrap_or(Value::Null);
+    match cmd {
+        "ping" => ok("pong"),
+        "window_closed" => { ctx.shutdown.store(true, std::sync::atomic::Ordering::SeqCst); ok("bye") },
+        "boot" => bootstrap(ctx),
+        "state" => json!(ctx.session().state()),
+        "dirs" => dirs(ctx),
+        "devices" => devices(),
+        "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
+        "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
+        "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
+        "stop" => { let s = ctx.session(); engine::stop_recording(&s); ok("Запись остановлена") }
+        "clear" => { engine::clear_session(&ctx.session()); ok("Очищено") }
+        "save_config" => save_config(ctx, &args),
+        "glossary_list" => json!({ "ok": true, "terms": ctx.session().glossary_snapshot().terms }),
+        "glossary_add" => { let s = ctx.session(); let t = str_arg(&args, "term").trim().to_string(); let mut g = s.glossary_snapshot(); if !t.is_empty() && !g.terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) { g.terms.push(t); if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; } ok("добавлено") },
+        "glossary_remove" => { let s = ctx.session(); let t = str_arg(&args, "term"); let mut g = s.glossary_snapshot(); g.terms.retain(|x| x != &t); if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; ok("удалено") },
+        "glossary_import" => { let p = str_arg(&args, "path"); match crate::glossary::Glossary::import_file(std::path::Path::new(&p)) { Ok(terms) => { let s = ctx.session(); let mut g = s.glossary_snapshot(); for t in terms { if !g.terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) { g.terms.push(t); } } if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; ok("импортировано") }, Err(e) => err(&e) } },
+        "glossary_export" => { let p = str_arg(&args, "path"); let fmt = str_arg(&args, "format"); let g = ctx.session().glossary_snapshot(); let res = if fmt == "csv" { g.export_csv(std::path::Path::new(&p)) } else { g.export_txt(std::path::Path::new(&p)) }; match res { Ok(_) => ok("экспортировано"), Err(e) => err(&e) } }
+        "prompts_list" => json!({ "ok": true, "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")) }),
+        "prompt_save" => { let t: crate::prompts::PromptTemplate = serde_json::from_value(args.clone()).unwrap_or(crate::prompts::PromptTemplate { id: String::new(), name: String::new(), body: String::new(), builtin: false }); if t.id.is_empty() { return err("Пустой id шаблона"); } match crate::prompts::save(&ctx.app_root.join("prompts"), &t) { Ok(_) => ok("сохранено"), Err(e) => err(&e) } }
+        "prompt_delete" => { let id = str_arg(&args, "id"); match crate::prompts::delete(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("удалено"), Err(e) => err(&e) } }
+        "postprocess" => postprocess(ctx, &args),
+        "export" => export(ctx, &args),
+        "models_catalog" => json!({ "ok": true, "models": crate::models::catalog(), "local": crate::models::scan_models_dir(&ctx.model_dir.lock().unwrap()) }),
+        "model_download" => model_download(ctx, &args),
+        "set_model_dir" => set_model_dir(ctx, &args),
+        "set_stt_model" => set_stt_model(ctx, &args),
+        "set_llm_model" => set_llm_model(ctx, &args),
+        _ => err(&format!("Неизвестная команда: {cmd}")),
+    }
+}
+
+
+fn ok(msg: &str) -> Value { json!({ "ok": true, "message": msg }) }
+fn err(msg: &str) -> Value { json!({ "ok": false, "error": msg }) }
+fn str_arg(v: &Value, key: &str) -> String { v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string() }
+
+fn bootstrap(ctx: &Arc<Ctx>) -> Value {
+    let s = ctx.session();
+    json!({
+        "ok": true,
+        "app_root": ctx.app_root.display().to_string(),
+        "state": s.state(),
+        "config": ctx.cfg.lock().unwrap().clone(),
+        "glossary": s.glossary_snapshot().terms,
+        "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")),
+        "models_dir": ctx.model_dir.lock().unwrap().display().to_string(),
+    })
+}
+
+fn dirs(ctx: &Arc<Ctx>) -> Value {
+    let cfg = ctx.cfg.lock().unwrap().clone();
+    json!({ "ok": true, "exports_dir": cfg.exports_dir, "models_dir": cfg.models_dir, "app_root": ctx.app_root.display().to_string() })
+}
+
+fn devices() -> Value {
+    let mic = unsafe { crate::audio::enumerate_devices(1) };
+    let render = unsafe { crate::audio::enumerate_devices(0) };
+    let mic: Vec<Value> = mic.into_iter().map(|d| json!({ "id": d.id, "name": d.name })).collect();
+    let render: Vec<Value> = render.into_iter().map(|d| json!({ "id": d.id, "name": d.name })).collect();
+    json!({ "ok": true, "mic": mic, "render": render })
+}
+
+fn save_config(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let mut cfg = ctx.cfg.lock().unwrap().clone();
+    if let Some(v) = args.get("models_dir").and_then(|x| x.as_str()) { cfg.models_dir = v.to_string(); }
+    if let Some(v) = args.get("exports_dir").and_then(|x| x.as_str()) { cfg.exports_dir = v.to_string(); }
+    if let Some(v) = args.get("inference_mode").and_then(|x| x.as_str()) { cfg.inference_mode = v.to_string(); }
+    if let Some(v) = args.get("audio_source").and_then(|x| x.as_str()) { cfg.audio_source = v.to_string(); }
+    if let Some(v) = args.get("input_device").and_then(|x| x.as_str()) { cfg.input_device = v.to_string(); }
+    if let Some(v) = args.get("stt_engine").and_then(|x| x.as_str()) { cfg.stt_engine = v.to_string(); }
+    if let Some(v) = args.get("stt_model_path").and_then(|x| x.as_str()) { cfg.stt_model_path = v.to_string(); }
+    if let Some(v) = args.get("whisper_model").and_then(|x| x.as_str()) { cfg.whisper_model = v.to_string(); }
+    if let Some(v) = args.get("cloud_stt_url").and_then(|x| x.as_str()) { cfg.cloud_stt_url = v.to_string(); }
+    if let Some(v) = args.get("cloud_stt_key").and_then(|x| x.as_str()) { cfg.cloud_stt_key = v.to_string(); }
+    if let Some(v) = args.get("cloud_stt_model").and_then(|x| x.as_str()) { cfg.cloud_stt_model = v.to_string(); }
+    if let Some(v) = args.get("llm_engine").and_then(|x| x.as_str()) { cfg.llm_engine = v.to_string(); }
+    if let Some(v) = args.get("llm_model_path").and_then(|x| x.as_str()) { cfg.llm_model_path = v.to_string(); }
+    if let Some(v) = args.get("llm_cloud_url").and_then(|x| x.as_str()) { cfg.llm_cloud_url = v.to_string(); }
+    if let Some(v) = args.get("llm_cloud_key").and_then(|x| x.as_str()) { cfg.llm_cloud_key = v.to_string(); }
+    if let Some(v) = args.get("llm_cloud_model").and_then(|x| x.as_str()) { cfg.llm_cloud_model = v.to_string(); }
+    if let Some(v) = args.get("llm_gpu_layers").and_then(|x| x.as_i64()) { cfg.llm_gpu_layers = v as i32; }
+    if let Some(v) = args.get("chunk_ms").and_then(|x| x.as_u64()) { cfg.chunk_ms = v as u32; }
+    if let Some(v) = args.get("overlap_ms").and_then(|x| x.as_u64()) { cfg.overlap_ms = v as u32; }
+    if let Some(v) = args.get("vad_threshold").and_then(|x| x.as_f64()) { cfg.vad_threshold = v as f32; }
+    if let Some(v) = args.get("tail_chars").and_then(|x| x.as_u64()) { cfg.tail_chars = v as usize; }
+    if let Some(v) = args.get("ring_ms").and_then(|x| x.as_u64()) { cfg.ring_ms = v as u32; }
+    if let Some(v) = args.get("hotwords_enabled").and_then(|x| x.as_bool()) { cfg.hotwords_enabled = v; }
+    match cfg.save(&ctx.app_root.join("config.toml")) {
+        Ok(_) => { *ctx.cfg.lock().unwrap() = cfg.clone(); let s = ctx.session(); *ctx.session.lock().unwrap() = rebuild_session(ctx, &cfg, &s); ok("Настройки сохранены") }
+        Err(e) => err(&e),
+    }
+}
+
+fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Session> {
+    let model_dir = ctx.model_dir.lock().unwrap().clone();
+    let s = Session::new(cfg.clone(), old.glossary_snapshot(), ctx.app_root.clone(), model_dir);
+    *s.segments.lock().unwrap() = old.segments.lock().unwrap().clone();
+    s
+}
+
+fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let id = str_arg(args, "prompt_id");
+    let view = args.get("view").and_then(|x| x.as_str()).unwrap_or("raw").to_string();
+    let selection = args.get("selection").and_then(|x| x.as_str()).map(|s| s.to_string());
+    let s = ctx.session();
+    let transcript = if let Some(sel) = selection { sel } else { crate::postprocess::full_transcript(&s, &view) };
+    if transcript.trim().is_empty() { return err("Нет текста для обработки"); }
+    match crate::postprocess::run(&s, &id, None, &transcript) {
+        Ok(out) => json!({ "ok": true, "text": out.text, "prompt_id": out.prompt_id }),
+        Err(e) => err(&e),
+    }
+}
+
+fn export(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let view = args.get("view").and_then(|x| x.as_str()).unwrap_or("raw").to_string();
+    let format = args.get("format").and_then(|x| x.as_str()).unwrap_or("md").to_string();
+    let kind = args.get("kind").and_then(|x| x.as_str()).unwrap_or("transcript").to_string();
+    let title = args.get("title").and_then(|x| x.as_str()).unwrap_or("Протокол встречи").to_string();
+    let body = args.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let s = ctx.session();
+    let cfg = ctx.cfg.lock().unwrap().clone();
+    let body = if kind == "transcript" { crate::postprocess::full_transcript(&s, &view) } else { body };
+    if body.trim().is_empty() { return err("Нет данных для экспорта"); }
+    let ts = crate::util::now_iso().replace(|c| c == ':' || c == 'T', "-");
+    let file = format!("{}_{}.{}", crate::export::safe_filename(&title), crate::export::safe_filename(&ts), format);
+    let path = cfg.exports_dir_path().join(file);
+    let meta = format!("Дата: {} • Режим: {} • STT: {}", crate::util::now_iso(), view, cfg.stt_engine);
+    match crate::export::export(&path, &title, &body, &meta, &format) {
+        Ok(_) => json!({ "ok": true, "path": path.display().to_string() }),
+        Err(e) => err(&e),
+    }
+}
+
+fn model_download(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let url = str_arg(args, "url");
+    let name = str_arg(args, "name");
+    let subdir = str_arg(args, "target_subdir");
+    if url.trim().is_empty() || name.trim().is_empty() { return err("Не указан URL или имя файла модели"); }
+    let dir = ctx.model_dir.lock().unwrap().clone();
+    let dest = if subdir.is_empty() { dir.join(&name) } else { dir.join(&subdir).join(&name) };
+    let mut cb = |_p: crate::models::DownloadProgress| {};
+    match crate::models::download_file(&url, &dest, &mut cb) {
+        Ok(_) => { let sha = crate::models::sha256_file(&dest).unwrap_or_default(); json!({ "ok": true, "path": dest.display().to_string(), "sha256": sha }) }
+        Err(e) => err(&e),
+    }
+}
+
+fn set_model_dir(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let p = str_arg(args, "path");
+    let path = std::path::PathBuf::from(&p);
+    if !path.is_dir() { return err("Папка не найдена"); }
+    if std::fs::write(path.join(".write_check"), b"x").is_err() { return err("Нет прав на запись в папку моделей"); }
+    let _ = std::fs::remove_file(path.join(".write_check"));
+    *ctx.model_dir.lock().unwrap() = path.clone();
+    let mut cfg = ctx.cfg.lock().unwrap().clone(); cfg.models_dir = p; let _ = cfg.save(&ctx.app_root.join("config.toml")); *ctx.cfg.lock().unwrap() = cfg;
+    ok("Папка моделей изменена")
+}
+
+fn set_stt_model(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let path = str_arg(args, "path");
+    let engine = str_arg(args, "engine");
+    let mut cfg = ctx.cfg.lock().unwrap().clone();
+    if !engine.is_empty() { cfg.stt_engine = engine; }
+    cfg.stt_model_path = path;
+    let _ = cfg.save(&ctx.app_root.join("config.toml"));
+    *ctx.cfg.lock().unwrap() = cfg;
+    ok("Модель STT подключена")
+}
+
+fn set_llm_model(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let path = str_arg(args, "path");
+    let mut cfg = ctx.cfg.lock().unwrap().clone();
+    cfg.llm_model_path = path;
+    let _ = cfg.save(&ctx.app_root.join("config.toml"));
+    *ctx.cfg.lock().unwrap() = cfg;
+    ok("Модель LLM подключена")
+}
