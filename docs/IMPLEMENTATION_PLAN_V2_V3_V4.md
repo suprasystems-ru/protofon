@@ -792,6 +792,26 @@ pub enum BatchStatus { Queued, Running, Paused, Canceled, Done, Error }
 
 ---
 
+## 7a. Фактический прогресс (2026-12-27)
+
+| Блок | Статус | Коммит/доказательства |
+|---|---|---|
+| v2: phonetic glossary, Raw/Refined, rollback, reapply, UI, espeak hook, SRT/README/TECH_DOC | **принято условно** | `2068f10`; 23→29 тестов; `docs/uat/v2v3v4/v2/RESULT.md`; API/UI/sandbox; живой микрофон дал 1 замену и откат, loopback на стенде 0 |
+| v3: ручные имена слотов в шапке записи и архива, сайдкары, переписывание имён в архиве | **готово** | `cc262a9`; `src/speakers.rs`; скриншоты `docs/uat/v2v3v4/v3/ui_speaker_slots_*.png`; 28 тестов |
+| v3: диаризация (spike) | **spike готов, в рантайм не встроено** | sherpa-onnx CLI + WeSpeaker CAM++/pyannote; DER 13.7% (rec_0055), 16.9% (rec_0460), 5.0% (rec_0012); `docs/uat/v2v3v4/v3/RESULT.md` |
+| v4: файлы/очередь, ffmpeg, Raw/Refined, SRT, sidecar спикеров, UI | **минимальный контур готов** | `42341a0`; `docs/uat/v2v3v4/v4/RESULT.md`; UI batch done; 29 тестов |
+| v4: RDP/ProcessLoopback, стерео-разводка, анти-эхо, drag&drop, потоковое медиа, batch-диаризация | **не начато** | — |
+| Релиз/установщик/ярлык/GitHub/финальный UAT | **не начато** | — |
+
+### Актуальные разрывы
+
+- `SourceSplit` (раздельные Mic/Loopback sink), `AcousticHeuristic`, `OnnxEmbedding`/`trait SpeakerEngine`, `OfflineRefinement`, merge/filter/stats/`voices.bin` — не встроены; live-сегменты пока `SPEAKER_01`.
+- Batch читает полный декодированный WAV на диск и не стримит; ffmpeg внешний; диаризация в batch не подключена; RDP-профили отсутствуют.
+- Loopback на текущем стенде даёт `rms=0`/`buffer_ms=0`; нужен выбор render endpoint (или виртуальный кабель) и повторный UAT.
+- Бинарник в корне не обновлён после последних коммитов; теги `v2.0.0`/`v3.0.0`/`v4.0.0` не созданы; GitHub push и ярлык не выполнены.
+
+---
+
 ## 8. Трассировка требований ТЗ → задачи
 
 | Требование | Задачи |
