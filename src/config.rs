@@ -46,6 +46,12 @@ pub struct Config {
     /// Повторять Refined-представление через LLM-рефайн во время записи (false = только финальная постобработка).
     pub live_refine: bool,
     pub hotwords_enabled: bool,
+    /// Порт локального сервера llama.cpp (предпрогрев/остывание LLM).
+    pub llm_server_port: u16,
+    /// Через сколько секунд простоя llama-server выгружает модель из видеопамяти (0 — никогда).
+    pub llm_idle_seconds: u32,
+    /// Размер контекста llama-server.
+    pub llm_ctx_size: u32,
 }
 
 impl Default for Config {
@@ -77,6 +83,9 @@ impl Default for Config {
             ring_ms: 60000,
             live_refine: false,
             hotwords_enabled: true,
+            llm_server_port: 8898,
+            llm_idle_seconds: 60,
+            llm_ctx_size: 8192,
         }
     }
 }

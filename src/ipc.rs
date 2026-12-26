@@ -22,7 +22,7 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "ping" => ok("pong"),
         "window_closed" => { ctx.shutdown.store(true, std::sync::atomic::Ordering::SeqCst); ok("bye") },
         "boot" => bootstrap(ctx),
-        "state" => json!(ctx.session().state()),
+        "state" => { let s = ctx.session(); let mut st = serde_json::to_value(s.state()).unwrap_or(serde_json::Value::Null); if let Ok(v) = serde_json::to_value(crate::postprocess::llm_server_status(&s)) { st["llm_server"] = v; } st },
         "dirs" => dirs(ctx),
         "devices" => devices(),
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
@@ -41,6 +41,9 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "prompt_delete" => { let id = str_arg(&args, "id"); match crate::prompts::delete(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("удалено"), Err(e) => err(&e) } }
         "postprocess" => postprocess(ctx, &args),
         "export" => export(ctx, &args),
+        "llm_warm" => { let s = ctx.session(); let model = crate::llm::llm_model_path(&s.cfg, &s.model_dir).unwrap_or_default(); let exe = crate::llm::resolve_server_exe(&s.cfg); match crate::llm_server::warm(&exe, &model, s.cfg.llm_server_port, s.cfg.llm_gpu_layers, s.cfg.llm_idle_seconds).and_then(|st| serde_json::to_value(st).map_err(|e| e.to_string())) { Ok(v) => json!({ "ok": true, "server": v }), Err(e) => err(&e) } },
+        "llm_cooldown" => { match crate::llm_server::stop() { Ok(_) => ok("Модель LLM выгружена из памяти"), Err(e) => err(&e) } },
+        "llm_status" => { let s = ctx.session(); match serde_json::to_value(crate::postprocess::llm_server_status(&s)) { Ok(v) => json!({ "ok": true, "server": v }), Err(e) => err(&e.to_string()) } },
         "models_catalog" => json!({ "ok": true, "models": crate::models::catalog(), "local": crate::models::scan_models_dir(&ctx.model_dir.lock().unwrap()) }),
         "model_download" => model_download(ctx, &args),
         "set_model_dir" => set_model_dir(ctx, &args),
@@ -106,6 +109,9 @@ fn save_config(ctx: &Arc<Ctx>, args: &Value) -> Value {
     if let Some(v) = args.get("tail_chars").and_then(|x| x.as_u64()) { cfg.tail_chars = v as usize; }
     if let Some(v) = args.get("ring_ms").and_then(|x| x.as_u64()) { cfg.ring_ms = v as u32; }
     if let Some(v) = args.get("hotwords_enabled").and_then(|x| x.as_bool()) { cfg.hotwords_enabled = v; }
+    if let Some(v) = args.get("llm_server_port").and_then(|x| x.as_u64()) { cfg.llm_server_port = v as u16; }
+    if let Some(v) = args.get("llm_idle_seconds").and_then(|x| x.as_u64()) { cfg.llm_idle_seconds = v as u32; }
+    if let Some(v) = args.get("llm_ctx_size").and_then(|x| x.as_u64()) { cfg.llm_ctx_size = v as u32; }
     match cfg.save(&ctx.app_root.join("config.toml")) {
         Ok(_) => { *ctx.cfg.lock().unwrap() = cfg.clone(); let s = ctx.session(); *ctx.session.lock().unwrap() = rebuild_session(ctx, &cfg, &s); ok("Настройки сохранены") }
         Err(e) => err(&e),
@@ -158,14 +164,17 @@ fn model_download(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let subdir = str_arg(args, "target_subdir");
     if url.trim().is_empty() || name.trim().is_empty() { return err("Не указан URL или имя файла модели"); }
     let dir = ctx.model_dir.lock().unwrap().clone();
-    let dest = if subdir.is_empty() { dir.join(&name) } else { dir.join(&subdir).join(&name) };
+    let dest_dir = if subdir.is_empty() { dir.clone() } else { dir.join(&subdir) };
+    let dest = dest_dir.join(&name);
     let mut cb = |_p: crate::models::DownloadProgress| {};
-    match crate::models::download_file(&url, &dest, &mut cb) {
-        Ok(_) => { let sha = crate::models::sha256_file(&dest).unwrap_or_default(); json!({ "ok": true, "path": dest.display().to_string(), "sha256": sha }) }
-        Err(e) => err(&e),
-    }
+    let result = if name == "gigaam-v4.bin" || name == "gigaam-v4" {
+        let base = "https://huggingface.co/Altushkins/GigaAM-v4-onnx/resolve/main/gigaam-v4-rnnt/";
+        let files = [(format!("{base}encoder.int8.onnx"), "encoder.int8.onnx"), (format!("{base}decoder.onnx"), "decoder.onnx"), (format!("{base}joiner.onnx"), "joiner.onnx"), (format!("{base}tokens.txt"), "tokens.txt"), (format!("{base}bpe.vocab"), "bpe.vocab")];
+        let refs: Vec<(&str, &str)> = files.iter().map(|(u,n)| (u.as_str(), *n)).collect();
+        crate::models::download_files(&refs, &dest_dir, &mut cb).map(|_| dest_dir)
+    } else { crate::models::download_file(&url, &dest, &mut cb).map(|_| dest) };
+    match result { Ok(path) => json!({ "ok": true, "path": path.display().to_string() }), Err(e) => err(&e) }
 }
-
 fn set_model_dir(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let p = str_arg(args, "path");
     let path = std::path::PathBuf::from(&p);
@@ -182,17 +191,17 @@ fn set_stt_model(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let engine = str_arg(args, "engine");
     let mut cfg = ctx.cfg.lock().unwrap().clone();
     if !engine.is_empty() { cfg.stt_engine = engine; }
-    cfg.stt_model_path = path;
-    let _ = cfg.save(&ctx.app_root.join("config.toml"));
+    cfg.stt_model_path = path.clone();
+    if let Err(e) = cfg.save(&ctx.app_root.join("config.toml")) { return err(&format!("Не удалось сохранить настройки: {e}")); }
     *ctx.cfg.lock().unwrap() = cfg;
-    ok("Модель STT подключена")
+    ok(&format!("Модель STT подключена: {path}"))
 }
 
 fn set_llm_model(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let path = str_arg(args, "path");
     let mut cfg = ctx.cfg.lock().unwrap().clone();
-    cfg.llm_model_path = path;
-    let _ = cfg.save(&ctx.app_root.join("config.toml"));
+    cfg.llm_model_path = path.clone();
+    if let Err(e) = cfg.save(&ctx.app_root.join("config.toml")) { return err(&format!("Не удалось сохранить настройки: {e}")); }
     *ctx.cfg.lock().unwrap() = cfg;
-    ok("Модель LLM подключена")
+    ok(&format!("Модель LLM подключена: {path}"))
 }

@@ -110,6 +110,31 @@ impl LlmEngine for OpenAiCompatEngine {
     }
 }
 
+/// Движок, работающий через локальный llama-server (предпрогрев + авто-сон по простою).
+pub struct LlamaServerEngine {
+    pub exe: PathBuf,
+    pub model: PathBuf,
+    pub port: u16,
+    pub gpu_layers: i32,
+    pub idle_seconds: u32,
+}
+
+impl LlmEngine for LlamaServerEngine {
+    fn name(&self) -> &str { "llama.cpp (сервер)" }
+    fn generate(&self, req: &LlmRequest) -> Result<String, String> {
+        crate::llm_server::chat(&self.exe, &self.model, self.port, self.gpu_layers, self.idle_seconds, &req.system, &req.prompt, req.max_tokens)
+    }
+}
+
+pub fn resolve_server_exe(cfg: &crate::config::Config) -> PathBuf {
+    crate::llm_server::exe_path(std::path::Path::new(&cfg.engines_dir))
+}
+
+pub fn llm_model_path(cfg: &crate::config::Config, models_dir: &std::path::Path) -> Result<PathBuf, String> {
+    if !cfg.llm_model_path.trim().is_empty() { Ok(PathBuf::from(&cfg.llm_model_path)) }
+    else { pick_gguf(models_dir).ok_or_else(|| "Не найден локальный файл LLM (GGUF). Укажите путь в настройках или скачайте модель.".to_string()) }
+}
+
 pub fn create(cfg: &crate::config::Config, models_dir: &std::path::Path) -> Result<Box<dyn LlmEngine>, String> {
     if cfg.llm_engine == "cloud" {
         if cfg.llm_cloud_url.trim().is_empty() { return Err("Не указан base_url облачного LLM".into()); }
@@ -117,8 +142,9 @@ pub fn create(cfg: &crate::config::Config, models_dir: &std::path::Path) -> Resu
     }
     let exe = resolve_llama_exe(std::path::Path::new(&cfg.engines_dir));
     let model = if !cfg.llm_model_path.trim().is_empty() { PathBuf::from(&cfg.llm_model_path) } else { pick_gguf(models_dir).ok_or_else(|| "Не найден локальный файл LLM (GGUF). Укажите путь в настройках или скачайте модель.".to_string())? };
-    let threads = std::thread::available_parallelism().map(|n| (n.get() as u32).min(12)).unwrap_or(4);
-    Ok(Box::new(LlamaCppEngine { exe, model, gpu_layers: cfg.llm_gpu_layers, threads }))
+    let _ = exe;
+    let exe = resolve_server_exe(cfg);
+    Ok(Box::new(LlamaServerEngine { exe, model, port: cfg.llm_server_port, gpu_layers: cfg.llm_gpu_layers, idle_seconds: cfg.llm_idle_seconds }))
 }
 
 pub fn resolve_llama_exe(engines_dir: &std::path::Path) -> PathBuf {

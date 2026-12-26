@@ -22,7 +22,7 @@ pub struct ModelCard {
 /// Встроенный каталог: компактные LLM (LFM, Qwen) и STT-модели.
 pub fn catalog() -> Vec<ModelCard> {
     let cards = vec![
-        ModelCard { id: "gigaam-v4".into(), name: "GigaAM v4 (ONNX, INT8)".into(), kind: "stt".into(), engine: "gigaam".into(), size_mb: 231, license: "MIT (внешняя зависимость)".into(), url: "".into(), sha256: "".into(), target_subdir: "gigaam-v4".into(), description: "Русско-английская модель распознавания речи SberDevices/GigaAM. Внешняя зависимость, лицензия MIT; веса не входят в инсталлятор и скачиваются отдельно.".into(), files: Vec::new() },
+        ModelCard { id: "gigaam-v4".into(), name: "GigaAM v4 (ONNX, INT8)".into(), kind: "stt".into(), engine: "gigaam".into(), size_mb: 231, license: "MIT (внешняя зависимость)".into(), url: "https://huggingface.co/Altushkins/GigaAM-v4-onnx/resolve/main/gigaam-v4-rnnt/encoder.int8.onnx".into(), sha256: "".into(), target_subdir: "gigaam-v4".into(), description: "Русско-английская модель распознавания речи SberDevices/GigaAM. Внешняя зависимость, лицензия MIT; веса не входят в инсталлятор и скачиваются отдельно.".into(), files: vec!["encoder.int8.onnx".into(), "decoder.onnx".into(), "joiner.onnx".into(), "tokens.txt".into(), "bpe.vocab".into()] },
         ModelCard { id: "whisper-medium".into(), name: "Whisper medium".into(), kind: "stt".into(), engine: "whisper".into(), size_mb: 1500, license: "MIT".into(), url: "".into(), sha256: "".into(), target_subdir: "whisper-medium".into(), description: "Многоязычная модель Whisper (medium), формат GGML/ONNX.".into(), files: Vec::new() },
         ModelCard { id: "whisper-small".into(), name: "Whisper small".into(), kind: "stt".into(), engine: "whisper".into(), size_mb: 500, license: "MIT".into(), url: "".into(), sha256: "".into(), target_subdir: "whisper-small".into(), description: "Компактная многоязычная модель Whisper.".into(), files: Vec::new() },
         ModelCard { id: "parakeet".into(), name: "Parakeet (рус.)".into(), kind: "stt".into(), engine: "parakeet".into(), size_mb: 600, license: "CC-BY-4.0".into(), url: "".into(), sha256: "".into(), target_subdir: "parakeet".into(), description: "Быстрая модель NVIDIA Parakeet для русского/английского.".into(), files: Vec::new() },
@@ -62,6 +62,14 @@ pub fn download_file(url: &str, dest: &Path, progress: &mut dyn FnMut(DownloadPr
     Ok(())
 }
 
+
+/// Скачивает набор файлов модели в одну папку с докачкой каждого файла.
+pub fn download_files(files: &[(&str, &str)], dir: &Path, progress: &mut dyn FnMut(DownloadProgress)) -> Result<(), String> {
+    for (url, name) in files {
+        download_file(url, &dir.join(name), progress)?;
+    }
+    Ok(())
+}
 /// Проверка SHA-256 файла.
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};

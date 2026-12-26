@@ -8,6 +8,7 @@ mod export;
 mod glossary;
 mod ipc;
 mod llm;
+mod llm_server;
 mod logging;
 mod models;
 mod postprocess;

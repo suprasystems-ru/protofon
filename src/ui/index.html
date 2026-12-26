@@ -613,7 +613,7 @@
     const cat = r.models || [];
     const local = r.local || [];
     $("#modelsCatalog").innerHTML = cat.map(m =>
-      '<div class="list-item"><div><div class="nm">' + esc(m.name) + ' <span class="badge ' + (m.kind === "llm" ? "mcp" : "amber") + '">' + esc(m.kind.toUpperCase()) + '</span></div>' +
+      '<div class="list-item"><div><div class="nm">' + esc(m.name) + ' <span class="badge ' + (m.kind === "llm" ? "mcp" : "amber") + '">' + (m.kind === "llm" ? "LLM" : "STT") + '</span></div>' +
       '<div class="meta">' + esc(m.description) + '</div><div class="meta">Лицензия: ' + esc(m.license || "—") + ' · ~' + esc(m.size_mb) + ' МБ</div></div>' +
       '<div class="row">' + (m.url ? '<button class="primary small" data-dl="' + esc(m.url) + '" data-name="' + esc(m.id + ".bin") + '" data-sub="' + esc(m.target_subdir) + '">↓ Скачать</button>' : '<span class="meta">ссылка не задана — укажите свою модель</span>') + '</div></div>'
     ).join("");
@@ -659,7 +659,7 @@
     $("#llmCloudUrl").value = cfg.llm_cloud_url || "";
     $("#llmCloudKey").value = cfg.llm_cloud_key || "";
     $("#llmCloudModel").value = cfg.llm_cloud_model || "";
-    $("#vadThreshold").value = (+(cfg.vad_threshold || 0.012)).toFixed(3);
+    $("#vadThreshold").value = (+(cfg.vad_threshold || 0.012)).toFixed(3); $("#llmServerPort").value = cfg.llm_server_port || 8898; $("#llmIdleSeconds").value = cfg.llm_idle_seconds || 60;
     $("#ringMs").value = cfg.ring_ms || 60000;
     $("#tailChars").value = cfg.tail_chars || 400;
     $("#hotwordsEnabled").value = String(!!cfg.hotwords_enabled);
@@ -719,6 +719,8 @@
     }
   }
   window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api", JSON.stringify({ cmd: "window_closed", args: {} })); } catch (e) {} });
+  $("#btnWarmLlm")?.addEventListener("click", async () => { const r = await call("llm_warm", {}); toast(r.ok ? "LLM предзагружена" : r.error, !r.ok); refreshState(); });
+  $("#btnCoolLlm")?.addEventListener("click", async () => { const r = await call("llm_cooldown", {}); toast(r.ok ? "LLM выгружена из видеопамяти" : r.error, !r.ok); refreshState(); });
   init();
 })();
 </script>

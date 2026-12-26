@@ -70,13 +70,17 @@ impl SttEngine for SherpaEngine {
     fn supports_dual_head(&self) -> bool { self.engine == "gigaam" }
     fn transcribe(&self, req: &SttRequest) -> Result<SttResult, String> {
         let mut cmd = Command::new(&self.exe);
-        cmd.arg(format!("--tokens={}", self.model_dir.join("tokens.txt").display()));
-        // Определяем тип модели по наличию файлов.
-        let dir = &self.model_dir;
-        if dir.join("encoder.onnx").exists() && dir.join("decoder.onnx").exists() && dir.join("joiner.onnx").exists() {
-            cmd.arg(format!("--encoder={}", dir.join("encoder.onnx").display()));
-            cmd.arg(format!("--decoder={}", dir.join("decoder.onnx").display()));
-            cmd.arg(format!("--joiner={}", dir.join("joiner.onnx").display()));
+        cmd.arg(format!("--tokens={}", if self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt").exists() { self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt") } else { self.model_dir.join("tokens.txt") }.display()));
+        // Определяем тип модели по наличию файлов (включая вложенную папку релиза).
+        let nested = self.model_dir.join("gigaam-v4-rnnt");
+        let dir = if nested.join("tokens.txt").exists() { &nested } else { &self.model_dir };
+        let enc = ["encoder.onnx", "encoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let dec = ["decoder.onnx", "decoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let joi = ["joiner.onnx", "joiner.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
+        if let (Some(enc), Some(dec), Some(joi)) = (enc, dec, joi) {
+            cmd.arg(format!("--encoder={}", enc.display()));
+            cmd.arg(format!("--decoder={}", dec.display()));
+            cmd.arg(format!("--joiner={}", joi.display()));
             cmd.arg("--decoding-method=modified_beam_search");
         } else if dir.join("model.onnx").exists() {
             cmd.arg(format!("--model={}", dir.join("model.onnx").display()));

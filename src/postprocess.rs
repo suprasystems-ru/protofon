@@ -12,8 +12,31 @@ pub fn unload_stt(session: &Arc<Session>) {
 
 /// Освобождает локальную LLM (вызывается при возврате к записи).
 pub fn unload_llm(_session: &Arc<Session>) {
-    // LLM-движок создаётся на время каждого запроса и освобождается после ответа.
+    // Сервер llama-server живёт постоянно и сам уходит в сон по простою
+    // (--sleep-idle-seconds), выгружая модель из видеопамяти.
 }
+
+/// Предпрогрев LLM: запускает llama-server и загружает модель в память.
+pub fn prewarm_llm(session: &Arc<Session>) {
+    if session.cfg.llm_engine == "cloud" { return; }
+    let exe = crate::llm::resolve_server_exe(&session.cfg);
+    let model = match crate::llm::llm_model_path(&session.cfg, &session.model_dir) { Ok(m) => m, Err(_) => return };
+    let port = session.cfg.llm_server_port;
+    let gpu_layers = session.cfg.llm_gpu_layers;
+    let idle = session.cfg.llm_idle_seconds;
+    std::thread::spawn(move || { let _ = crate::llm_server::warm(&exe, &model, port, gpu_layers, idle); });
+}
+
+/// Статус сервера LLM для интерфейса.
+pub fn llm_server_status(session: &Arc<Session>) -> crate::llm_server::LlmServerStatus {
+    let model = crate::llm::llm_model_path(&session.cfg, &session.model_dir).unwrap_or_default();
+    crate::llm_server::status(session.cfg.llm_server_port, &model).unwrap_or(crate::llm_server::LlmServerStatus {
+        state: "stopped".into(), port: session.cfg.llm_server_port, model: model.display().to_string(), detail: "сервер не запущен".into(),
+    })
+}
+
+/// Остывание: остановить сервер и освободить видеопамять.
+pub fn cooldown_llm(_session: &Arc<Session>) -> Result<(), String> { crate::llm_server::stop() }
 
 pub struct PostprocessOutput {
     pub text: String,
