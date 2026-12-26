@@ -768,3 +768,8 @@
   $("#btnWarmLlm")?.addEventListener("click", async () => { const r = await call("llm_warm", {}); toast(r.ok ? "LLM предзагружена" : r.error, !r.ok); refreshState(); });
   $("#btnCoolLlm")?.addEventListener("click", async () => { const r = await call("llm_cooldown", {}); toast(r.ok ? "LLM выгружена из видеопамяти" : r.error, !r.ok); refreshState(); });
   $("#btnLoadStt")?.addEventListener("click", async () => { const b=$("#btnLoadStt"); const reset=b.textContent.includes("Сбросить"); b.disabled=true; b.textContent=reset?"Сброс STT…":"Загрузка STT…"; const r=await call(reset?"stt_reset":"stt_load",{}); b.disabled=false; b.textContent=r.ok?(reset?"Загрузить STT":"Сбросить STT"):(reset?"Сбросить STT":"Загрузить STT"); toast(r.ok?(reset?"STT выгружена из памяти":"STT загружена в память"):r.error,!r.ok); refreshState(); });
+  init();
+})();
+</script>
+</body>
+</html>
