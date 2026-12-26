@@ -33,11 +33,13 @@ impl AppRoot {
     pub fn exports(&self) -> PathBuf { self.root.join("exports") }
     pub fn prompts(&self) -> PathBuf { self.root.join("prompts") }
     pub fn config_path(&self) -> PathBuf { self.root.join("config.toml") }
-    pub fn glossary_path(&self) -> PathBuf { self.root.join("glossary.txt") }
+    pub fn glossary_path(&self) -> PathBuf { self.root.join("glossary.json") }
+    pub fn glossary_txt_path(&self) -> PathBuf { self.root.join("glossary.txt") }
+    pub fn speakers(&self) -> PathBuf { self.root.join("speakers") }
 
     /// Создаёт обязательную структуру каталогов внутри APP_ROOT.
     pub fn ensure_layout(&self) -> Result<(), String> {
-        for d in [self.tmp(), self.cache(), self.logs(), self.exports(), self.prompts()] {
+        for d in [self.tmp(), self.cache(), self.logs(), self.exports(), self.prompts(), self.speakers()] {
             fs::create_dir_all(&d).map_err(|e| format!("Не удалось создать каталог {}: {e}", d.display()))?;
         }
         Ok(())

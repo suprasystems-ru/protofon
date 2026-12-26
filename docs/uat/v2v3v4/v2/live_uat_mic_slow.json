@@ -1,0 +1,75 @@
+{
+  "url": "http://127.0.0.1:62794/",
+  "audio": "assets/uat/glossary_phrase_slow.wav",
+  "app_root": "D:\\AI\\PROTOFON",
+  "stt_model_path": "D:\\AI\\Локальные модели\\gigaam-v4",
+  "save_config": {
+    "message": "Настройки сохранены",
+    "ok": true
+  },
+  "stt_load": {
+    "message": "STT загружена",
+    "ok": true
+  },
+  "start": {
+    "message": "Запись начата",
+    "ok": true
+  },
+  "state_recording_start": {
+    "phase": "recording",
+    "buffer_ms": 1010,
+    "rms": 0.002257188316434622,
+    "elapsed_ms": 1017,
+    "error": ""
+  },
+  "state_recording_end": {
+    "phase": "recording",
+    "buffer_ms": 14470,
+    "rms": 0.01847418025135994,
+    "elapsed_ms": 14486,
+    "error": ""
+  },
+  "stop": {
+    "message": "Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»",
+    "name": "uat-v2-live-2.txt",
+    "ok": true
+  },
+  "phase": "idle",
+  "segments": [
+    {
+      "start_ms": 0,
+      "raw": "Поставить.",
+      "refined": "Поставить.",
+      "replacements": []
+    },
+    {
+      "start_ms": 4010,
+      "raw": "VTX 24.",
+      "refined": "VTX 24.",
+      "replacements": []
+    },
+    {
+      "start_ms": 8190,
+      "raw": "Один раз.",
+      "refined": "Один раз.",
+      "replacements": []
+    },
+    {
+      "start_ms": 12360,
+      "raw": "А так вот делать не круто.",
+      "refined": "А так вот делать не круто.",
+      "replacements": []
+    }
+  ],
+  "raw_text": "Поставить.\nVTX 24.\nОдин раз.\nА так вот делать не круто.",
+  "refined_text": "Поставить.\nVTX 24.\nОдин раз.\nА так вот делать не круто.",
+  "expected_in_refined": {
+    "Битрикс24": false,
+    "PROTOFON": false,
+    "GigaAM v4": false,
+    "1С": false
+  },
+  "raw_has_b3x": false,
+  "replacement_count": 0,
+  "ok": false
+}

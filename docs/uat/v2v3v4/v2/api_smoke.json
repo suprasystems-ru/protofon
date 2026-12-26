@@ -1,0 +1,130 @@
+{
+  "url": "http://127.0.0.1:61345/",
+  "steps": [
+    {
+      "cmd": "boot",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_list",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_update",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_add",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_update",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_add",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_settings",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_test",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_export",
+      "ok": true,
+      "error": ""
+    },
+    {
+      "cmd": "glossary_list",
+      "ok": true,
+      "error": ""
+    }
+  ],
+  "app_root": "D:\\AI\\PROTOFON",
+  "settings_ok": true,
+  "test": {
+    "ok": true,
+    "replacements": [
+      {
+        "end": 24,
+        "from": "B3x два четыре",
+        "score": 0.9122222661972046,
+        "start": 10,
+        "term_id": "битрикс24",
+        "to": "Битрикс24"
+      },
+      {
+        "end": 36,
+        "from": "прото фон",
+        "score": 1.0,
+        "start": 27,
+        "term_id": "protofon",
+        "to": "PROTOFON"
+      },
+      {
+        "end": 45,
+        "from": "гига эм",
+        "score": 1.0,
+        "start": 38,
+        "term_id": "gigaam",
+        "to": "GigaAM v4"
+      },
+      {
+        "end": 54,
+        "from": "один эс",
+        "score": 1.0,
+        "start": 47,
+        "term_id": "1с",
+        "to": "1С"
+      }
+    ],
+    "text": "поставили Битрикс24 и PROTOFON, GigaAM v4, 1С"
+  },
+  "export": {
+    "message": "экспортировано",
+    "ok": true,
+    "path": "D:\\AI\\PROTOFON\\glossary_export.json"
+  },
+  "terms_count": 4,
+  "expected_ok": {
+    "Битрикс24": true,
+    "PROTOFON": true,
+    "GigaAM v4": true,
+    "1С": true
+  },
+  "replacements": [
+    {
+      "from": "B3x два четыре",
+      "to": "Битрикс24",
+      "score": 0.9122222661972046
+    },
+    {
+      "from": "прото фон",
+      "to": "PROTOFON",
+      "score": 1.0
+    },
+    {
+      "from": "гига эм",
+      "to": "GigaAM v4",
+      "score": 1.0
+    },
+    {
+      "from": "один эс",
+      "to": "1С",
+      "score": 1.0
+    }
+  ],
+  "ok": true
+}

@@ -92,6 +92,10 @@
   .modal-box{background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-md);padding:14px;width:min(460px,92vw);display:flex;flex-direction:column;gap:9px;box-shadow:0 10px 30px rgba(0,0,0,.45);}
   .modal-box h3{font-size:13px;font-weight:600;margin:0;}
   ::-webkit-scrollbar{width:9px;height:9px;} ::-webkit-scrollbar-thumb{background:var(--bg-elevated);border-radius:4px;} ::-webkit-scrollbar-track{background:var(--bg-crust);}
+  .repl{background:rgba(254,128,25,.16);border-bottom:1px dashed var(--accent-amber);cursor:pointer;color:var(--accent-gold);padding:0 1px;}
+  .repl:hover{background:rgba(254,128,25,.28);}
+  .term-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);margin-bottom:5px;background:var(--bg-surface);flex-wrap:wrap;}
+  .term-row input[type=text]{min-width:150px;}
 </style>
 </head>
 <body>
@@ -130,11 +134,13 @@
           <div class="spacer"></div>
           <div class="radio-row" id="viewToggle">
             <button data-view="raw" class="on">Исходный текст</button>
-            <button data-view="refined" disabled>Очищенный текст</button>
+            <button data-view="refined">Очищенный текст</button>
+            <button data-view="llm" disabled>LLM-текст</button>
             <button data-view="protocol" disabled>Протокол встречи</button>
           </div>
           <button class="ghost small" id="btnRefine" disabled>✦ Обработать текст LLM</button>
           <button class="ghost small" id="btnProtocol" disabled>📋 Составить протокол встречи</button>
+          <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту">↻ Глоссарий</button>
           <button class="ghost small" id="btnExportRaw">↓ .md</button>
           <button class="ghost small" id="btnExportTxt">↓ .txt</button>
         </div>
@@ -160,9 +166,45 @@
       </div>
     </div>
     <div class="view" id="view-glossary">
-      <h2 class="page-title">Словарь терминов<small>используется для горячих слов и глоссария в подготовке промптов</small></h2>
-      <div class="panel"><div class="row"><input type="text" id="newTerm" class="grow" placeholder="Новый термин" /><button class="primary small" id="btnAddTerm">＋ Добавить</button><button class="ghost small" id="btnImportTerms">↑ Импорт</button><button class="ghost small" id="btnExportTerms">↓ Экспорт</button></div></div>
-      <div class="panel scroll" style="flex:1;min-height:0;"><div id="termsList"></div></div>
+      <h2 class="page-title">Глоссарий / Термины<small>фонетическое стягивание · Raw / Refined · песочница и пороги</small></h2>
+      <div class="scroll" style="flex:1;min-height:0;">
+        <div class="panel">
+          <h3>Добавить термин</h3>
+          <div class="row">
+            <input type="text" id="newTerm" class="grow" placeholder="Эталон, например Битрикс24" />
+            <input type="text" id="newTermAliases" class="grow" placeholder="Алиасы через ; (b3x; би трикс)" />
+            <input type="number" id="newTermThreshold" min="0" max="1" step="0.01" placeholder="Порог" style="width:90px;" />
+            <button class="primary small" id="btnAddTerm">＋ Добавить</button>
+            <button class="ghost small" id="btnImportTerms">↑ Импорт</button>
+            <button class="ghost small" id="btnExportTerms">↓ JSON</button>
+            <button class="ghost small" id="btnExportTermsCsv">↓ CSV</button>
+            <button class="ghost small" id="btnExportTermsTxt">↓ TXT</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Настройки нормализатора</h3>
+          <div class="row">
+            <label class="f" style="flex:0 0 120px;"><span>Порог</span><input type="number" id="glossaryThreshold" min="0" max="1" step="0.01" value="0.82" /></label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossaryNumbers" checked /> числа словами</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossarySpaces" checked /> игнорировать пробелы</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossaryHighlight" checked /> подсвечивать замены</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossaryEspeak" /> espeak-ng</label>
+            <input type="text" id="glossaryEspeakPath" class="grow" placeholder="путь к espeak-ng.exe (опционально)" />
+            <button class="primary small" id="btnSaveGlossarySettings">Сохранить настройки</button>
+            <button class="ghost small" id="btnReapplyGlossary">↻ Переприменить глоссарий</button>
+          </div>
+          <div class="hint">Порог — глобальный; у термина можно задать свой. Замены в Refined можно отменять кликом.</div>
+        </div>
+        <div class="panel">
+          <h3>Песочница</h3>
+          <div class="row">
+            <input type="text" id="sandboxText" class="grow" placeholder="поставили B3x два четыре и прото фон" />
+            <button class="ghost small" id="btnTestGlossary">Проверить</button>
+          </div>
+          <div id="sandboxResult" class="hint">Введите фразу и нажмите «Проверить».</div>
+        </div>
+        <div class="panel"><h3>Эталонные термины</h3><div id="termsList"></div></div>
+      </div>
     </div>
     <div class="view" id="view-prompts">
       <h2 class="page-title">Шаблоны обработки<small>переменные: текст встречи, глоссарий, дата</small></h2>
@@ -228,6 +270,7 @@
   let prompts = [];
   let selectedPromptId = null;
   let terms = [];
+  let glossarySettings = {};
   let refinedText = "";
   let protocolText = "";
   let lastErr = "";
@@ -295,38 +338,71 @@
   function updateActionButtons(){
     const st=boot&&boot.state; const phase=st?st.phase:"idle";
     const idle = phase==="idle";
+    const segs=(st&&st.segments)||[];
     const rawBtn=document.querySelector("#viewToggle button[data-view=raw]");
     const refBtn=document.querySelector("#viewToggle button[data-view=refined]");
+    const llmBtn=document.querySelector("#viewToggle button[data-view=llm]");
     const proBtn=document.querySelector("#viewToggle button[data-view=protocol]");
-    if(rawBtn) rawBtn.disabled=false; if(refBtn) refBtn.disabled=!refinedText; if(proBtn) proBtn.disabled=!protocolText;
+    if(rawBtn) rawBtn.disabled=false;
+    if(refBtn) refBtn.disabled=!segs.length;
+    if(llmBtn) llmBtn.disabled=!refinedText;
+    if(proBtn) proBtn.disabled=!protocolText;
     const canProcess = idle && hasRawText();
     const r=$("#btnRefine"); if(r) r.disabled=!canProcess;
     const p=$("#btnProtocol"); if(p) p.disabled=!canProcess;
   }
+  function replacementHtml(raw,reps,segId){
+    const sorted=(reps||[]).slice().sort(function(a,b){ return (a.start||0)-(b.start||0); });
+    let out="",cursor=0;
+    for(const r of sorted){
+      const st=Number(r.start||0), en=Number(r.end||0);
+      if(!(en>st) || st<cursor || st>=raw.length) continue;
+      out+=esc(raw.slice(cursor,st));
+      out+='<span class="repl" data-seg="'+esc(segId)+'" data-start="'+st+'" data-end="'+en+'" title="'+esc((r.from||"")+" → "+(r.to||"")+" · score "+(r.score||0).toFixed(3))+'">'+esc(String(r.to||raw.slice(st,en)))+'</span>';
+      cursor=en;
+    }
+    out+=esc(raw.slice(cursor));
+    return out;
+  }
+  function bindRollback(box){
+    box.querySelectorAll(".repl").forEach(function(el){
+      el.addEventListener("click", async function(){
+        const r=await call("glossary_rollback",{segment_id:Number(el.dataset.seg),start:Number(el.dataset.start),end:Number(el.dataset.end)});
+        if(!r.ok){ toast(r.error,true); return; }
+        const st=boot&&boot.state; if(st&&st.segments&&r.segment){ const idx=st.segments.findIndex(function(s){ return s.id===r.segment.id; }); if(idx>=0) st.segments[idx]=r.segment; }
+        recordRenderSig=null; renderRecord(); toast("Замена отменена");
+      });
+    });
+  }
   function renderRecord(){
     const box=$("#transcript"); if(!box) return;
     const st=boot&&boot.state; const segs=(st&&st.segments)||[];
-    if(currentView==="refined" || currentView==="protocol"){
-      const text=currentView==="refined"?refinedText:protocolText;
+    if(currentView==="llm" || currentView==="protocol"){
+      const text=currentView==="llm"?refinedText:protocolText;
       const sig=currentView+"|"+text;
       if(box.dataset.view!==currentView){ box.dataset.view=currentView; recordRenderSig=null; }
       if(sig!==recordRenderSig){
         box.className="transcript pre";
-        box.innerHTML = text ? esc(text) : '<div class="empty">'+(currentView==="refined"?"Очищенный текст ещё не готов":"Протокол встречи ещё не готов")+'</div>';
+        box.innerHTML = text ? esc(text) : '<div class="empty">'+(currentView==="llm"?"LLM-текст ещё не готов":"Протокол встречи ещё не готов")+'</div>';
         recordRenderSig=sig;
         box.scrollTop=0;
       }
       return;
     }
-    const sig="raw|"+segs.map(function(s){ return [s.start_ms,s.status||"",s.speaker||"",s.raw||""].join("\u0001"); }).join("\u0002");
-    if(box.dataset.view!=="raw"){ box.dataset.view="raw"; recordRenderSig=null; }
+    const view=currentView==="refined"?"refined":"raw";
+    const sig=view+"|"+segs.map(function(s){ return [s.start_ms,s.status||"",s.speaker||"",s.raw||"",JSON.stringify(s.replacements||[])].join("\u0001"); }).join("\u0002");
+    if(box.dataset.view!==view){ box.dataset.view=view; recordRenderSig=null; }
     if(sig===recordRenderSig) return;
     const wasRaw=recordRenderSig!==null;
     const prevTop=box.scrollTop;
     const nearBottom=!wasRaw || (box.scrollHeight-box.scrollTop-box.clientHeight)<40;
     box.className="transcript";
     if(!segs.length){ box.innerHTML='<div class="empty">■ Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты, распознаётся STT и сразу попадает в ленту.</div>'; recordRenderSig=sig; box.scrollTop=0; return; }
-    box.innerHTML=segs.map(function(s){ return '<div class="seg"><div class="t">'+fmtMs(s.start_ms)+'</div><div class="spk">'+esc(s.speaker||"Спикер 1")+'</div><div class="txt">'+esc(s.raw)+'</div><div class="status">'+(s.status==="final"?"готовая":"черновик")+'</div></div>'; }).join("");
+    box.innerHTML=segs.map(function(s){
+      const textHtml = view==="refined" ? replacementHtml(s.raw||"", s.replacements||[], s.id) : esc(s.raw||"");
+      return '<div class="seg"><div class="t">'+fmtMs(s.start_ms)+'</div><div class="spk">'+esc(s.speaker||"Спикер 1")+'</div><div class="txt">'+textHtml+'</div><div class="status">'+(s.status==="final"?"готовая":"черновик")+'</div></div>';
+    }).join("");
+    bindRollback(box);
     recordRenderSig=sig;
     box.scrollTop=nearBottom?box.scrollHeight:Math.min(prevTop,box.scrollHeight);
   }
@@ -407,9 +483,9 @@
     const r=await call("postprocess",{prompt_id:promptId,view:"raw"});
     if(btn){ btn.disabled=false; }
     if(!r.ok){ toast(r.error,true); return; }
-    if(promptId==="protocol"){ protocolText=r.text; currentView="protocol"; } else { refinedText=r.text; currentView="refined"; }
+    if(promptId==="protocol"){ protocolText=r.text; currentView="protocol"; } else { refinedText=r.text; currentView="llm"; }
     $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view===currentView));
-    updateActionButtons(); renderRecord(); toast(promptId==="protocol"?"Протокол встречи готов":"Очищенный текст готов");
+    updateActionButtons(); renderRecord(); toast(promptId==="protocol"?"Протокол встречи готов":"LLM-текст готов");
   }
   $("#btnRefine").addEventListener("click", ()=>runProcess("refine"));
   $("#btnProtocol").addEventListener("click", ()=>runProcess("protocol"));
@@ -420,9 +496,12 @@
       title=currentArchiveName?displayTitle(currentArchiveName):"Транскрибация";
       payload={kind:"transcript",view:"raw",archive:currentArchiveName||"",text:""};
     } else {
-      const text=currentView==="refined"?refinedText:protocolText;
+      let text="";
+      if(currentView==="llm") text=refinedText;
+      else if(currentView==="protocol") text=protocolText;
+      else if(currentView==="refined") { const segs=(boot&&boot.state&&boot.state.segments)||[]; text=segs.map(function(s){ return s.refined||s.raw||""; }).filter(Boolean).join("\n"); }
       if(!text){ toast("Нет текста для выгрузки",true); return; }
-      title=currentView==="refined"?"Очищенный текст":"Протокол встречи";
+      title=currentView==="llm"?"LLM-текст":(currentView==="refined"?"Очищенный текст (глоссарий)":"Протокол встречи");
       payload={kind:"text",view:currentView,text:text,archive:currentArchiveName||""};
     }
     await exportWithDialog(payload, format, title);
@@ -492,11 +571,94 @@
   // ===== Загрузка моделей =====
   $("#btnLoadStt").addEventListener("click", async function(){ const st=boot&&boot.state; const reset=!!(st&&st.stt_loaded); const r=await call(reset?"stt_reset":"stt_load",{}); if(r.ok) toast(reset?"STT выгружена из памяти":(r.message||"STT загружена")); else toast(r.error,true); refreshState(); });
   $("#btnLoadLlm").addEventListener("click", async function(){ const st=boot&&boot.state; const ls=st&&st.llm_server&&st.llm_server.state; const reset=ls==="ready"||ls==="sleeping"; if(reset){ const r=await call("llm_reset",{}); if(r.ok) toast(r.message||"LLM выгружена из памяти"); else toast(r.error,true); } else { toast("Загрузка LLM…"); const r=await call("llm_load",{}); if(r.ok) toast(r.message||"LLM загружена"); else toast(r.error,true); } refreshState(); });
-  // ===== Словарь =====
-  function renderTerms(){ const box=$("#termsList"); if(!box) return; box.innerHTML=terms.length?terms.map(function(t){ return '<div class="list-item"><div class="nm">'+esc(t)+'</div><button class="danger small" data-del-term="'+esc(t)+'">Удалить</button></div>'; }).join(""):'<div class="empty">Словарь пуст.</div>'; box.querySelectorAll("[data-del-term]").forEach(function(b){ b.addEventListener("click", async function(){ const r=await call("glossary_remove",{term:b.dataset.delTerm}); if(r.ok){ terms=terms.filter(x=>x!==b.dataset.delTerm); renderTerms(); } else toast(r.error,true); }); }); }
-  $("#btnAddTerm").addEventListener("click", async function(){ const t=$("#newTerm").value.trim(); if(!t) return; const r=await call("glossary_add",{term:t}); if(r.ok){ if(!terms.includes(t)) terms.push(t); $("#newTerm").value=""; renderTerms(); } else toast(r.error,true); });
-  $("#btnImportTerms").addEventListener("click", async function(){ const p=await call("pick_file",{}); if(p&&p.path){ const r=await call("glossary_import",{path:p.path}); if(r.ok){ boot=await call("boot",{}); terms=boot.glossary||[]; renderTerms(); toast("Импортировано"); } else toast(r.error,true); } });
-  $("#btnExportTerms").addEventListener("click", async function(){ const path=(boot.app_root||"")+"\\glossary_export.csv"; const r=await call("glossary_export",{path:path,format:"csv"}); if(r.ok) toast("Экспортировано: "+path); else toast(r.error,true); });
+  // ===== Глоссарий / Термины =====
+  function fillGlossarySettings(){
+    const s=glossarySettings||{};
+    const setv=(id,v)=>{ const e=$(id); if(e) e.value=v==null?"":v; };
+    setv("#glossaryThreshold", s.threshold==null?0.82:s.threshold);
+    const chk=(id,v)=>{ const e=$(id); if(e) e.checked=!!v; };
+    chk("#glossaryNumbers", s.normalize_numbers!==false);
+    chk("#glossarySpaces", s.ignore_spaces!==false);
+    chk("#glossaryHighlight", s.highlight_replacements!==false);
+    chk("#glossaryEspeak", !!s.use_espeak);
+    setv("#glossaryEspeakPath", s.espeak_path||"");
+  }
+  function termAliases(t){ return (t.aliases||[]).join("; "); }
+  function renderTerms(){
+    const box=$("#termsList"); if(!box) return;
+    box.innerHTML=terms.length?terms.map(function(t){
+      const id=esc(t.id||"");
+      return '<div class="term-row" data-term-id="'+id+'">'
+        +'<input type="text" data-field="canonical" value="'+esc(t.canonical||"")+'" title="Эталон" />'
+        +'<input type="text" data-field="aliases" value="'+esc(termAliases(t))+'" title="Алиасы через ;" />'
+        +'<label style="display:flex;align-items:center;gap:4px;font-size:11px;"><input type="checkbox" data-field="enabled" '+(t.enabled!==false?'checked':'')+' /> вкл</label>'
+        +'<input type="number" data-field="threshold" min="0" max="1" step="0.01" value="'+(t.threshold==null?'':esc(t.threshold))+'" placeholder="порог" style="width:78px;" />'
+        +'<button class="primary small" data-save-term="'+id+'">💾</button>'
+        +'<button class="danger small" data-del-term="'+id+'">🗑</button>'
+        +'</div>';
+    }).join(""):'<div class="empty">Словарь пуст. Добавьте эталон и алиасы.</div>';
+    box.querySelectorAll("[data-save-term]").forEach(function(b){
+      b.addEventListener("click", async function(){
+        const row=b.closest(".term-row"); if(!row) return;
+        const canonical=row.querySelector('[data-field="canonical"]').value.trim();
+        const aliases=row.querySelector('[data-field="aliases"]').value;
+        const enabled=row.querySelector('[data-field="enabled"]').checked;
+        const th=row.querySelector('[data-field="threshold"]').value.trim();
+        const r=await call("glossary_update",{id:b.dataset.saveTerm,canonical:canonical,aliases:aliases,enabled:enabled,threshold:th===""?null:parseFloat(th)});
+        if(r.ok){ toast("Термин сохранён"); await reloadGlossary(); } else toast(r.error,true);
+      });
+    });
+    box.querySelectorAll("[data-del-term]").forEach(function(b){
+      b.addEventListener("click", async function(){
+        const r=await call("glossary_remove",{id:b.dataset.delTerm});
+        if(r.ok){ toast("Термин удалён"); await reloadGlossary(); } else toast(r.error,true);
+      });
+    });
+  }
+  async function reloadGlossary(){
+    const b=await call("boot",{});
+    if(b&&b.ok){ boot=b; terms=b.glossary||[]; glossarySettings=b.glossary_settings||{}; fillGlossarySettings(); renderTerms(); }
+  }
+  async function reapplyGlossary(){
+    const r=await call("glossary_reapply",{});
+    if(r.ok){ toast(r.message||"Глоссарий переприменён"); await refreshState(); renderRecord(); }
+    else toast(r.error,true);
+  }
+  $("#btnAddTerm").addEventListener("click", async function(){
+    const t=$("#newTerm").value.trim(); if(!t) return;
+    const aliases=$("#newTermAliases").value;
+    const th=$("#newTermThreshold").value.trim();
+    const r=await call("glossary_add",{canonical:t,aliases:aliases,threshold:th===""?null:parseFloat(th)});
+    if(r.ok){ $("#newTerm").value=""; $("#newTermAliases").value=""; $("#newTermThreshold").value=""; toast("Термин добавлен"); await reloadGlossary(); } else toast(r.error,true);
+  });
+  $("#btnImportTerms").addEventListener("click", async function(){
+    const p=await call("pick_file",{}); if(!p||!p.path) return;
+    const r=await call("glossary_import",{path:p.path});
+    if(r.ok){ toast("Импортировано"); await reloadGlossary(); } else toast(r.error,true);
+  });
+  async function exportGlossary(format){
+    const path=(boot.app_root||"")+"\\glossary_export."+format;
+    const r=await call("glossary_export",{path:path,format:format});
+    if(r.ok) toast("Экспортировано: "+path); else toast(r.error,true);
+  }
+  $("#btnExportTerms").addEventListener("click", ()=>exportGlossary("json"));
+  $("#btnExportTermsCsv").addEventListener("click", ()=>exportGlossary("csv"));
+  $("#btnExportTermsTxt").addEventListener("click", ()=>exportGlossary("txt"));
+  $("#btnSaveGlossarySettings").addEventListener("click", async function(){
+    const args={threshold:parseFloat($("#glossaryThreshold").value||"0.82"),normalize_numbers:$("#glossaryNumbers").checked,ignore_spaces:$("#glossarySpaces").checked,highlight_replacements:$("#glossaryHighlight").checked,use_espeak:$("#glossaryEspeak").checked,espeak_path:$("#glossaryEspeakPath").value.trim()};
+    const r=await call("glossary_settings",args);
+    if(r.ok){ toast("Настройки глоссария сохранены"); await reloadGlossary(); } else toast(r.error,true);
+  });
+  $("#btnReapplyGlossary").addEventListener("click", reapplyGlossary);
+  $("#btnReapplyGlossaryRecord").addEventListener("click", reapplyGlossary);
+  $("#btnTestGlossary").addEventListener("click", async function(){
+    const text=$("#sandboxText").value;
+    const r=await call("glossary_test",{text:text});
+    const box=$("#sandboxResult"); if(!box) return;
+    if(!r.ok){ box.textContent=r.error||"Ошибка"; return; }
+    const reps=(r.replacements||[]).map(function(x){ return '<div class="list-item"><div><div class="nm">'+esc(x.from)+' → '+esc(x.to)+'</div><div class="meta">score '+esc((x.score||0).toFixed(3))+' · '+esc(x.term_id||"")+'</div></div></div>'; }).join("");
+    box.innerHTML='<div style="margin-bottom:6px;"><b>Результат:</b> '+esc(r.text||"")+'</div>'+(reps||'<div class="hint">Замен не найдено.</div>');
+  });
   // ===== Промпты =====
   async function loadPrompts(keepId){ const r=await call("prompts_list",{}); prompts=(r&&r.prompts)||[]; if(keepId){ selectedPromptId=keepId; } if(!selectedPromptId || !prompts.some(p=>p.id===selectedPromptId)){ selectedPromptId=prompts.length?prompts[0].id:null; } renderPrompts(); selectPrompt(selectedPromptId); }
   function renderPrompts(){ const box=$("#promptsList"); if(!box) return; box.innerHTML=prompts.map(function(p){ return '<div class="list-item item'+(p.id===selectedPromptId?" active":"")+'" style="cursor:pointer" data-pid="'+esc(p.id)+'"><div><div class="nm">'+esc(p.name||p.id)+' <span class="badge '+(p.builtin?"amber":"")+'">'+(p.builtin?"встроенный":"свой")+'</span></div><div class="meta">'+esc(p.id)+'</div></div></div>'; }).join("")||'<div class="empty">Шаблонов нет.</div>'; box.querySelectorAll("[data-pid]").forEach(function(el){ el.addEventListener("click", function(){ selectPrompt(el.dataset.pid); }); }); }
@@ -598,8 +760,8 @@ $("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#s
   async function init(){
     boot=await call("boot",{});
     if(!boot||!boot.ok){ toast("Ошибка запуска",true); return; }
-    const cfg=boot.config||{}; terms=boot.glossary||[]; prompts=boot.prompts||[];
-    fillSettings(cfg); renderTerms();
+    const cfg=boot.config||{}; terms=boot.glossary||[]; glossarySettings=boot.glossary_settings||{}; prompts=boot.prompts||[];
+    fillSettings(cfg); fillGlossarySettings(); renderTerms();
     const appRootEl=$("#appRoot"); appRootEl.textContent="КАТАЛОГ ПРОГРАММЫ: "+boot.app_root; appRootEl.title=boot.app_root;
     $("#dirsInfo").innerHTML="APP_ROOT: "+esc(boot.app_root)+"<br>config.toml: "+esc(boot.app_root)+"\\config.toml<br>prompts: "+esc(boot.app_root)+"\\prompts<br>logs: "+esc(boot.app_root)+"\\logs<br>экспорт: "+esc(cfg.exports_dir||"")+"<br>модели: "+esc(boot.models_dir||cfg.models_dir||"");
     const dev=await call("devices",{}); if(dev&&dev.mic){ const sel=$("#inputDevice"); dev.mic.forEach(function(d){ const o=document.createElement("option"); o.value=d.id; o.textContent=d.name||d.id; sel.appendChild(o); }); if(cfg.input_device) sel.value=cfg.input_device; }

@@ -39,7 +39,7 @@ fn install(target: &Path) -> Result<(), String> {
     std::fs::create_dir_all(target).map_err(|e| format!("не удалось создать {}: {e}", target.display()))?;
     let mut copied = 0usize;
     copy_tree(&payload, target, &mut copied)?;
-    for d in ["cache", "tmp", "logs", "exports", "models"] {
+    for d in ["cache", "tmp", "logs", "exports", "models", "speakers"] {
         std::fs::create_dir_all(target.join(d)).map_err(|e| e.to_string())?;
     }
     let prompts = target.join("prompts");
@@ -47,6 +47,7 @@ fn install(target: &Path) -> Result<(), String> {
     if !prompts.join("refine.md").exists() { let _ = std::fs::write(prompts.join("refine.md"), crate::DEFAULT_REFINE); }
     if !prompts.join("protocol.md").exists() { let _ = std::fs::write(prompts.join("protocol.md"), crate::DEFAULT_PROTOCOL); }
     if !target.join("glossary.txt").exists() { let _ = std::fs::write(target.join("glossary.txt"), ""); }
+    if !target.join("glossary.json").exists() { let _ = std::fs::write(target.join("glossary.json"), "{\n  \"version\": 2\n}\n"); }
     println!("Скопировано файлов: {copied}");
     Ok(())
 }

@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use crate::engine::{self, Phase, Session};
 use crate::config::Config;
+use crate::glossary::Glossary;
 
 pub struct Ctx {
     pub shutdown: std::sync::atomic::AtomicBool,
@@ -40,11 +41,109 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "archive_delete" => { let name=str_arg(&args,"name"); match engine::delete_archive(&ctx.app_root, &name) { Ok(()) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { active.clear(); } drop(active); ok("Транскрибация удалена") }, Err(e)=>err(&e) } },
         "clear" => { let s=ctx.session(); engine::stop_recording(&s); engine::clear_session(&s); *ctx.active_archive.lock().unwrap()=String::new(); ok("Очищено") },
         "save_config" => save_config(ctx, &args),
-        "glossary_list" => json!({ "ok": true, "terms": ctx.session().glossary_snapshot().terms }),
-        "glossary_add" => { let s = ctx.session(); let t = str_arg(&args, "term").trim().to_string(); let mut g = s.glossary_snapshot(); if !t.is_empty() && !g.terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) { g.terms.push(t); if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; } ok("добавлено") },
-        "glossary_remove" => { let s = ctx.session(); let t = str_arg(&args, "term"); let mut g = s.glossary_snapshot(); g.terms.retain(|x| x != &t); if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; ok("удалено") },
-        "glossary_import" => { let p = str_arg(&args, "path"); match crate::glossary::Glossary::import_file(std::path::Path::new(&p)) { Ok(terms) => { let s = ctx.session(); let mut g = s.glossary_snapshot(); for t in terms { if !g.terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) { g.terms.push(t); } } if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; ok("импортировано") }, Err(e) => err(&e) } },
-        "glossary_export" => { let p = str_arg(&args, "path"); let fmt = str_arg(&args, "format"); let g = ctx.session().glossary_snapshot(); let res = if fmt == "csv" { g.export_csv(std::path::Path::new(&p)) } else { g.export_txt(std::path::Path::new(&p)) }; match res { Ok(_) => ok("экспортировано"), Err(e) => err(&e) } }
+        "glossary_list" => { let s = ctx.session(); let g = s.glossary_snapshot(); json!({ "ok": true, "terms": g.terms, "settings": g.settings }) },
+        "glossary_add" => {
+            let s = ctx.session();
+            let canonical = { let a = str_arg(&args, "canonical"); if a.trim().is_empty() { str_arg(&args, "term") } else { a } };
+            let aliases = aliases_arg(&args);
+            let threshold = args.get("threshold").and_then(|x| x.as_f64()).map(|x| x as f32);
+            let enabled = args.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
+            let mut g = s.glossary_snapshot();
+            if !g.add_term(&canonical, aliases, threshold, enabled) { return err("Пустой термин"); }
+            persist_glossary(ctx, &s, g, "добавлено")
+        },
+        "glossary_update" => {
+            let s = ctx.session();
+            let key = { let a = str_arg(&args, "id"); if a.is_empty() { str_arg(&args, "canonical") } else { a } };
+            let canonical = args.get("canonical").and_then(|x| x.as_str()).map(|x| x.to_string());
+            let aliases = if args.get("aliases").is_some() { Some(aliases_arg(&args)) } else { None };
+            let threshold = if args.get("threshold").is_some() {
+                Some(args.get("threshold").and_then(|x| x.as_f64()).map(|x| x as f32))
+            } else { None };
+            let enabled = args.get("enabled").and_then(|x| x.as_bool());
+            let mut g = s.glossary_snapshot();
+            if !g.update_term(&key, canonical, aliases, threshold, enabled) { return err("Термин не найден"); }
+            persist_glossary(ctx, &s, g, "обновлено")
+        },
+        "glossary_settings" => {
+            let s = ctx.session();
+            let mut g = s.glossary_snapshot();
+            if let Some(v) = args.get("threshold").and_then(|x| x.as_f64()) { g.settings.threshold = (v as f32).clamp(0.0, 1.0); }
+            if let Some(v) = args.get("normalize_numbers").and_then(|x| x.as_bool()) { g.settings.normalize_numbers = v; }
+            if let Some(v) = args.get("ignore_spaces").and_then(|x| x.as_bool()) { g.settings.ignore_spaces = v; }
+            if let Some(v) = args.get("highlight_replacements").and_then(|x| x.as_bool()) { g.settings.highlight_replacements = v; }
+            if let Some(v) = args.get("use_espeak").and_then(|x| x.as_bool()) { g.settings.use_espeak = v; }
+            if let Some(v) = args.get("espeak_path").and_then(|x| x.as_str()) { g.settings.espeak_path = v.to_string(); }
+            persist_glossary(ctx, &s, g, "Настройки глоссария сохранены")
+        },
+        "glossary_remove" => {
+            let s = ctx.session();
+            let key = { let a = str_arg(&args, "id"); if a.is_empty() { str_arg(&args, "term") } else { a } };
+            let mut g = s.glossary_snapshot();
+            if !g.remove_term(&key) { return err("Термин не найден"); }
+            persist_glossary(ctx, &s, g, "удалено")
+        },
+        "glossary_import" => {
+            let p = str_arg(&args, "path");
+            match Glossary::import_file(std::path::Path::new(&p)) {
+                Ok(terms) => { let s = ctx.session(); let mut g = s.glossary_snapshot(); g.merge_terms(terms); persist_glossary(ctx, &s, g, "импортировано") },
+                Err(e) => err(&e),
+            }
+        },
+        "glossary_export" => {
+            let p = { let x = str_arg(&args, "path"); if x.trim().is_empty() { ctx.app_root.join("glossary_export.json").display().to_string() } else { x } };
+            let fmt = { let f = str_arg(&args, "format").to_lowercase(); if f.is_empty() { "json".into() } else { f } };
+            let g = ctx.session().glossary_snapshot();
+            let path = std::path::Path::new(&p);
+            let res = match fmt.as_str() {
+                "csv" => g.export_csv(path),
+                "txt" => g.export_txt(path),
+                _ => g.export_json(path),
+            };
+            match res { Ok(_) => json!({"ok": true, "message": "экспортировано", "path": p}), Err(e) => err(&e) }
+        },
+        "glossary_test" => {
+            let text = str_arg(&args, "text");
+            let s = ctx.session();
+            let n = s.normalize_text(&text);
+            json!({ "ok": true, "text": n.text, "replacements": n.replacements })
+        },
+        "glossary_reapply" => {
+            let s = ctx.session();
+            let mut count = 0usize;
+            {
+                let mut segs = s.segments.lock().unwrap();
+                for seg in segs.iter_mut() {
+                    let n = s.normalize_text(&seg.raw);
+                    seg.refined = n.text;
+                    seg.replacements = n.replacements;
+                    count += 1;
+                }
+            }
+            let active = ctx.active_archive.lock().unwrap().clone();
+            let archive_updated = if !active.is_empty() {
+                if let Ok(raw) = engine::read_archive(&ctx.app_root, &active) {
+                    let n = s.normalize_text(&raw);
+                    let _ = engine::save_archive_processed(&ctx.app_root, &active, "refined", &n.text);
+                    true
+                } else { false }
+            } else { false };
+            json!({ "ok": true, "segments": count, "archive_updated": archive_updated, "message": format!("Переприменено к {} репликам", count) })
+        },
+        "glossary_rollback" => {
+            let s = ctx.session();
+            let id = args.get("segment_id").and_then(|x| x.as_u64()).unwrap_or(0);
+            let start = args.get("start").and_then(|x| x.as_u64()).unwrap_or(u64::MAX) as usize;
+            let end = args.get("end").and_then(|x| x.as_u64()).unwrap_or(u64::MAX) as usize;
+            let mut segs = s.segments.lock().unwrap();
+            let Some(seg) = segs.iter_mut().find(|x| x.id == id) else { return err("Реплика не найдена"); };
+            let before = seg.replacements.len();
+            seg.replacements.retain(|r| !(r.start == start && r.end == end));
+            if seg.replacements.len() == before { return err("Замена не найдена"); }
+            seg.refined = crate::phonetic::render_with_replacements(&seg.raw, &seg.replacements);
+            let seg = seg.clone();
+            json!({ "ok": true, "segment": seg, "message": "Замена отменена" })
+        },
         "prompts_list" => json!({ "ok": true, "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")) }),
         "prompt_save" => { let t: crate::prompts::PromptTemplate = serde_json::from_value(args.clone()).unwrap_or(crate::prompts::PromptTemplate { id: String::new(), name: String::new(), body: String::new(), builtin: false }); if t.id.is_empty() { return err("Пустой id шаблона"); } match crate::prompts::save(&ctx.app_root.join("prompts"), &t) { Ok(_) => ok("сохранено"), Err(e) => err(&e) } }
         "prompt_reset" => { let id = str_arg(&args, "id"); match crate::prompts::reset_default(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("Шаблон возвращён к умолчанию"), Err(e) => err(&e) } },
@@ -70,6 +169,20 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
 fn ok(msg: &str) -> Value { json!({ "ok": true, "message": msg }) }
 fn err(msg: &str) -> Value { json!({ "ok": false, "error": msg }) }
 fn str_arg(v: &Value, key: &str) -> String { v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string() }
+
+fn aliases_arg(args: &Value) -> Vec<String> {
+    match args.get("aliases") {
+        Some(Value::Array(items)) => items.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect(),
+        Some(Value::String(s)) => s.split([';', '|', ',']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn persist_glossary(ctx: &Arc<Ctx>, s: &Arc<Session>, g: Glossary, msg: &str) -> Value {
+    if let Err(e) = g.save(&ctx.app_root) { return err(&e); }
+    s.set_glossary(g);
+    ok(msg)
+}
 
 fn pick_path(folder: bool) -> Value {
     let dialog = rfd::FileDialog::new();
@@ -104,6 +217,7 @@ fn bootstrap(ctx: &Arc<Ctx>) -> Value {
         "state": s.state(),
         "config": ctx.cfg.lock().unwrap().clone(),
         "glossary": s.glossary_snapshot().terms,
+        "glossary_settings": s.glossary_snapshot().settings,
         "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")),
         "models_dir": ctx.model_dir.lock().unwrap().display().to_string(),
     })
@@ -159,7 +273,10 @@ fn save_config(ctx: &Arc<Ctx>, args: &Value) -> Value {
 fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Session> {
     let model_dir = ctx.model_dir.lock().unwrap().clone();
     let s = Session::new(cfg.clone(), old.glossary_snapshot(), ctx.app_root.clone(), model_dir);
-    *s.segments.lock().unwrap() = old.segments.lock().unwrap().clone();
+    let copied = old.segments.lock().unwrap().clone();
+    let max_id = copied.iter().map(|x| x.id).max().unwrap_or(0);
+    *s.segments.lock().unwrap() = copied;
+    s.next_id.store(max_id + 1, std::sync::atomic::Ordering::Relaxed);
     let same_stt = old.cfg.stt_engine == cfg.stt_engine && old.cfg.stt_model_path == cfg.stt_model_path && old.cfg.models_dir == cfg.models_dir;
     if same_stt && old.stt_loaded.load(std::sync::atomic::Ordering::SeqCst) {
         s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst);

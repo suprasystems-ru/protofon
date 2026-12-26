@@ -12,6 +12,12 @@
 /engines/
 /config.toml
 /glossary.txt
+/glossary.json
+/glossary_export.*
+/speakers/
+/transcriptions/
+/assets/uat/
+/.codebase-memory/
 /.write_check
 
 # Bench probes and reference clones
@@ -26,3 +32,5 @@
 # Local test installs
 /_install_test/
 /_probe*/
+__pycache__/
+*.pyc

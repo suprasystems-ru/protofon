@@ -12,6 +12,7 @@ mod llm;
 mod llm_server;
 mod logging;
 mod models;
+mod phonetic;
 mod postprocess;
 mod prompts;
 mod sanitizer;
@@ -44,7 +45,7 @@ fn main() {
     // 3. Конфигурация, глоссарий, сессия.
     let cfg = config::Config::load(&app_root.config_path());
     if !app_root.config_path().exists() { let _ = cfg.save(&app_root.config_path()); }
-    let glossary = glossary::Glossary::load(&app_root.glossary_path());
+    let glossary = glossary::Glossary::load(&app_root.root);
     let model_dir = cfg.models_dir_path();
     let session = engine::Session::new(cfg.clone(), glossary, app_root.root.clone(), model_dir.clone());
     let ctx: Arc<ipc::Ctx> = Arc::new(ipc::Ctx {

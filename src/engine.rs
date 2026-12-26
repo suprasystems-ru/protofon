@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use crate::audio::{AudioSink, RingBuffer, TARGET_RATE};
 use crate::config::Config;
-use crate::glossary::Glossary;
+use crate::glossary::{CompiledGlossary, Glossary, NormalizedText, Replacement};
 use crate::stt::{SttRequest, SttEngine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -20,6 +20,8 @@ pub struct Segment {
     pub end_ms: u64,
     pub raw: String,
     pub refined: String,
+    #[serde(default)]
+    pub replacements: Vec<Replacement>,
     pub status: String, // draft | final
     pub speaker: String,
 }
@@ -46,6 +48,7 @@ pub struct LiveState {
 pub struct Session {
     pub cfg: Config,
     pub glossary: Mutex<Glossary>,
+    pub compiled_glossary: Mutex<CompiledGlossary>,
     pub model_dir: std::path::PathBuf,
     pub app_root: std::path::PathBuf,
     pub sink: Arc<AudioSink>,
@@ -82,9 +85,11 @@ impl Session {
     pub fn new(cfg: Config, glossary: Glossary, app_root: std::path::PathBuf, model_dir: std::path::PathBuf) -> Arc<Session> {
         let capacity = (cfg.ring_ms as usize / 1000) * TARGET_RATE as usize;
         let stt = crate::stt::create(&cfg, &model_dir);
+        let compiled = glossary.compile();
         Arc::new(Session {
             cfg,
             glossary: Mutex::new(glossary),
+            compiled_glossary: Mutex::new(compiled),
             model_dir,
             app_root,
             sink: Arc::new(AudioSink::new(capacity)),
@@ -108,6 +113,17 @@ impl Session {
 
     pub fn set_error(&self, e: impl Into<String>) { *self.last_error.lock().unwrap() = e.into(); }
     pub fn glossary_snapshot(&self) -> Glossary { self.glossary.lock().unwrap().clone() }
+    pub fn set_glossary(&self, g: Glossary) {
+        let compiled = g.compile();
+        *self.glossary.lock().unwrap() = g;
+        *self.compiled_glossary.lock().unwrap() = compiled;
+    }
+    pub fn normalize_text(&self, text: &str) -> NormalizedText {
+        let g = self.compiled_glossary.lock().unwrap();
+        crate::phonetic::normalize(text, &g)
+    }
+    pub fn glossary_prompt_text(&self) -> String { self.glossary.lock().unwrap().to_glossary_text() }
+    pub fn term_strings(&self) -> Vec<String> { self.glossary.lock().unwrap().term_strings() }
 
     pub fn elapsed_ms(&self) -> u64 {
         let base = self.paused_elapsed_ms.lock().unwrap().clone();
@@ -476,20 +492,21 @@ fn process_chunk(session: &Arc<Session>, chunk: &[f32], start_sample: u64, end_s
     let wav = tmp_dir.join("chunk.wav");
     if let Err(e) = crate::util::write_wav(&wav, chunk, TARGET_RATE) { session.set_error(e.to_string()); session.busy.store(false, Ordering::SeqCst); return; }
     let tail = session.commit.lock().unwrap().tail.clone();
-    let hotwords = if session.cfg.hotwords_enabled { session.glossary.lock().unwrap().terms.clone() } else { Vec::new() };
+    let hotwords = if session.cfg.hotwords_enabled { session.term_strings() } else { Vec::new() };
     let req = SttRequest { audio_path: wav.clone(), tail, hotwords, language: "ru".into() };
     let result = { session.stt.lock().unwrap().as_ref().map(|e| e.transcribe(&req)) };
     let _ = std::fs::remove_file(&wav);
     match result {
         Some(Ok(res)) => {
-            let gl = { let g = session.glossary.lock().unwrap(); crate::glossary::apply_glossary(&res.text, &g.terms) };
-            if gl.trim().is_empty() { session.busy.store(false, Ordering::SeqCst); return; }
+            let raw = res.text;
+            if raw.trim().is_empty() { session.busy.store(false, Ordering::SeqCst); return; }
+            let normalized = session.normalize_text(&raw);
             let mut segs = session.segments.lock().unwrap();
             let id = session.next_id.fetch_add(1, Ordering::Relaxed);
-            let seg = Segment { id, start_ms, end_ms, raw: gl.clone(), refined: String::new(), status: "final".into(), speaker: "Спикер 1".into() };
+            let seg = Segment { id, start_ms, end_ms, raw: raw.clone(), refined: normalized.text, replacements: normalized.replacements, status: "final".into(), speaker: "Спикер 1".into() };
             segs.push(seg);
             let mut c = session.commit.lock().unwrap();
-            c.tail = take_tail(&format!("{} {}", c.tail, gl), session.cfg.tail_chars);
+            c.tail = take_tail(&format!("{} {}", c.tail, raw), session.cfg.tail_chars);
             c.chunk_index += 1;
             c.last_flush_ms = end_ms;
         }
@@ -509,6 +526,30 @@ mod tests {
     #[test]
     fn recording_requires_loaded_stt_contract_message() {
         assert_eq!("Сначала нажмите «Загрузить STT»", "Сначала нажмите «Загрузить STT»");
+    }
+    #[test]
+    fn v2_raw_is_untouched_and_refined_is_normalized() {
+        let mut g = Glossary::default();
+        g.add_term("Битрикс24", vec!["би трикс".into(), "b3x".into()], None, true);
+        g.add_term("PROTOFON", vec!["прото фон".into()], None, true);
+        let s = Session::new(Config::default(), g, std::path::PathBuf::from("."), std::path::PathBuf::from("."));
+        let raw = "поставили B3x два четыре и прото фон".to_string();
+        let n = s.normalize_text(&raw);
+        {
+            let mut segs = s.segments.lock().unwrap();
+            segs.push(Segment {
+                id: 1, start_ms: 0, end_ms: 1000, raw: raw.clone(), refined: n.text.clone(),
+                replacements: n.replacements.clone(), status: "final".into(), speaker: "Спикер 1".into(),
+            });
+        }
+        let raw_view = crate::postprocess::full_transcript(&s, "raw");
+        let refined_view = crate::postprocess::full_transcript(&s, "refined");
+        assert!(raw_view.contains("B3x"), "raw changed: {raw_view}");
+        assert!(refined_view.contains("Битрикс24"), "refined={refined_view}");
+        assert!(refined_view.contains("PROTOFON"), "refined={refined_view}");
+        assert_eq!(s.segments.lock().unwrap()[0].raw, raw);
+        assert!(!n.replacements.is_empty());
+        assert_eq!(crate::phonetic::render_with_replacements(&raw, &n.replacements), n.text);
     }
 
     #[test]
@@ -571,7 +612,7 @@ mod tests {
         let root = std::path::PathBuf::from("D:\\AI\\PROTOFON");
         let cfg = Config::load(&root.join("config.toml"));
         let model_dir = std::path::PathBuf::from(&cfg.models_dir);
-        let s = Session::new(cfg.clone(), Glossary { terms: vec![] }, root.clone(), model_dir);
+        let s = Session::new(cfg.clone(), Glossary::default(), root.clone(), model_dir);
         *s.stt.lock().unwrap() = Some(crate::stt::create(&cfg, &s.model_dir));
         let take = res.len().min(16000 * 8);
         let chunk = &res[..take];
