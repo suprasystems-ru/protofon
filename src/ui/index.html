@@ -490,7 +490,7 @@
     if (!r.ok) toast(r.error, true); else { toast(r.message); refreshState(); }
   });
   $("#btnPause").addEventListener("click", async () => { const r = await call("pause", {}); if (r.ok) toast(r.message); else toast(r.error, true); refreshState(); });
-  $("#btnResume").addEventListener("click", async () => { const r = await call("resume", {}); if (!r.ok) toast(r.error, true); refreshState(); });
+  $("#btnResume")?.addEventListener("click", async () => { const r = await call("resume", {}); if (!r.ok) toast(r.error, true); refreshState(); });
   $("#btnStop").addEventListener("click", async () => { const r = await call("stop", {}); if (r.ok) toast(r.message); else toast(r.error, true); refreshState(); });
   $("#btnClear").addEventListener("click", async () => { const r = await call("clear", {}); if (r.ok) { toast("Очищено"); refreshState(); } });
 
@@ -748,28 +748,3 @@
     $("#chunkMs").value = cfg.chunk_ms || 8000;
     $("#overlapMs").value = cfg.overlap_ms || 800;
     $("#modeText").textContent = ({gpu:"ВИДЕОКАРТА", cpu:"ПРОЦЕССОР", hybrid:"ГИБРИД"})[cfg.inference_mode || "cpu"] || (cfg.inference_mode || "cpu").toUpperCase();
-    $("#sttText").textContent = ({gigaam:"GigaAM v4", whisper:"Whisper", parakeet:"Parakeet", vosk:"Vosk", cloud:"Облачный STT"})[cfg.stt_engine || "gigaam"] || (cfg.stt_engine || "gigaam");
-    $("#modelsDir").value = cfg.models_dir || "";
-    const postSel = $("#postPrompt");
-    postSel.innerHTML = prompts.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>").join("");
-    renderPrompts();
-    renderTerms();
-    applyState(boot.state);
-    $("#dirsInfo").innerHTML =
-      "APP_ROOT: " + esc(boot.app_root) + "<br>config.toml: " + esc(boot.app_root) + "\\config.toml<br>glossary.txt: " + esc(boot.app_root) + "\\glossary.txt<br>prompts: " + esc(boot.app_root) + "\\prompts<br>cache: " + esc(boot.app_root) + "\\cache<br>tmp: " + esc(boot.app_root) + "\\tmp<br>logs: " + esc(boot.app_root) + "\\logs<br>exports: " + esc(boot.app_root) + "\\exports<br>models: " + esc(boot.models_dir);
-    const dev = await call("devices", {});
-    if (dev && dev.mic) {
-      const sel = $("#inputDevice");
-      dev.mic.forEach(d => { const o = document.createElement("option"); o.value = d.id; o.textContent = d.name || d.id; sel.appendChild(o); });
-      if (cfg.input_device) sel.value = cfg.input_device;
-    }
-  }
-  window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api", JSON.stringify({ cmd: "window_closed", args: {} })); } catch (e) {} });
-  $("#btnWarmLlm")?.addEventListener("click", async () => { const r = await call("llm_warm", {}); toast(r.ok ? "LLM предзагружена" : r.error, !r.ok); refreshState(); });
-  $("#btnCoolLlm")?.addEventListener("click", async () => { const r = await call("llm_cooldown", {}); toast(r.ok ? "LLM выгружена из видеопамяти" : r.error, !r.ok); refreshState(); });
-  $("#btnLoadStt")?.addEventListener("click", async () => { const b=$("#btnLoadStt"); const reset=b.textContent.includes("Сбросить"); b.disabled=true; b.textContent=reset?"Сброс STT…":"Загрузка STT…"; const r=await call(reset?"stt_reset":"stt_load",{}); b.disabled=false; b.textContent=r.ok?(reset?"Загрузить STT":"Сбросить STT"):(reset?"Сбросить STT":"Загрузить STT"); toast(r.ok?(reset?"STT выгружена из памяти":"STT загружена в память"):r.error,!r.ok); refreshState(); });
-  init();
-})();
-</script>
-</body>
-</html>

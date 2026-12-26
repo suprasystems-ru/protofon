@@ -1,5 +1,5 @@
-//! Локальный HTTP-сервер WebView-интерфейса: раздаёт HTML и JSON API (POST /api).
-//! Слушает только 127.0.0.1 на случайном порту.
+﻿//! Р›РѕРєР°Р»СЊРЅС‹Р№ HTTP-СЃРµСЂРІРµСЂ WebView-РёРЅС‚РµСЂС„РµР№СЃР°: СЂР°Р·РґР°С‘С‚ HTML Рё JSON API (POST /api).
+//! РЎР»СѓС€Р°РµС‚ С‚РѕР»СЊРєРѕ 127.0.0.1 РЅР° СЃР»СѓС‡Р°Р№РЅРѕРј РїРѕСЂС‚Сѓ.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -7,9 +7,10 @@ use std::sync::Arc;
 use crate::ipc::Ctx;
 
 pub const INDEX_HTML: &str = include_str!("ui/index.html");
+const _UI_REBUILD_MARKER: &str = "settings-ui-fixed";
 
 pub fn start(ctx: Arc<Ctx>) -> Result<u16, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0u16)).map_err(|e| format!("Не удалось запустить локальный сервер UI: {e}"))?;
+    let listener = TcpListener::bind(("127.0.0.1", 0u16)).map_err(|e| format!("РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РїСѓСЃС‚РёС‚СЊ Р»РѕРєР°Р»СЊРЅС‹Р№ СЃРµСЂРІРµСЂ UI: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -65,7 +66,7 @@ fn respond(stream: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::
     stream.flush()
 }
 
-/// Ищет установленный браузер (Edge / Chrome) для окна приложения.
+/// РС‰РµС‚ СѓСЃС‚Р°РЅРѕРІР»РµРЅРЅС‹Р№ Р±СЂР°СѓР·РµСЂ (Edge / Chrome) РґР»СЏ РѕРєРЅР° РїСЂРёР»РѕР¶РµРЅРёСЏ.
 pub fn find_browser() -> Option<std::path::PathBuf> {
     let candidates = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
