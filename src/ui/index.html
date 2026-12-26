@@ -194,7 +194,7 @@
   <span>СОСТОЯНИЕ: <b id="sbPhase">ожидание</b></span>
   <span>ВРЕМЯ: <b id="sbTime">00:00</b></span>
   <span>ПАМЯТЬ: <b id="sbRam">0 МБ</b></span>
-  <span>ВИДЕОПАМЯТЬ: <b id="sbVram">0 МБ</b></span>
+  <span title="Общая занятая видеопамять компьютера, включая другие программы">GPU ЗАНЯТО (СИСТЕМА): <b id="sbVram">0 МБ</b></span>
   <span>БУФЕР: <b id="sbBuf">0 / 0 мс</b></span>
   <span>АУДИО: <span class="meter"><i id="sbLevel"></i></span> <b id="sbRms">0.000</b></span>
   <span>ГОТОВЫХ РЕПЛИК: <b id="sbSegs">0</b></span>
@@ -468,7 +468,7 @@
     updateSttHint();
   }
 
-$("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#sttEngine").value; const idMap={gigaam:"gigaam-v4",whisper:"whisper-medium",parakeet:"parakeet",vosk:"vosk-small-ru"}; const id=idMap[eng]; if(eng==="cloud"){ toast("Для облачного STT скачивание не требуется",true); return; } const m=catalog.find(x=>x.id===id); if(!m || (!m.url && m.id!=="gigaam-v4")){ toast("Для выбранной модели ссылка на скачивание не задана",true); return; } const btn=$("#btnDownloadStt"); btn.disabled=true; btn.textContent="⏳ загрузка…"; let res; if(id==="gigaam-v4"){ res=await call("model_download",{url:m.url,name:"gigaam-v4.bin",target_subdir:"gigaam-v4"}); if(res.ok){ const p=(($("#modelsDir").value||"").replace(/\\+$/,""))+"\\gigaam-v4"; await call("set_stt_model",{path:p,engine:"gigaam"}); $("#sttModelPath").value=p; } } else { const fname=decodeURIComponent((m.url.split("/").pop()||"").split("?")[0])||(id+".bin"); res=await call("model_download",{url:m.url,name:fname,target_subdir:m.target_subdir||id}); if(res.ok){ const p=res.path||""; $("#sttModelPath").value=m.target_subdir?((($("#modelsDir").value||"").replace(/\\+$/,""))+"\\"+m.target_subdir):p; } } btn.disabled=false; btn.textContent="↓ Скачать выбранную модель"; if(res.ok){ toast("Модель скачана в выбранную папку"); refreshModels(); } else toast(res.error,true); });
+$("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#sttEngine").value; const idMap={gigaam:"gigaam-v4",whisper:"whisper-medium",parakeet:"parakeet",vosk:"vosk-ru"}; const id=idMap[eng]; if(eng==="cloud"){ toast("Для облачного STT скачивание не требуется",true); return; } const m=catalog.find(x=>x.id===id); if(!m || (!m.url && m.id!=="gigaam-v4")){ toast("Для выбранной модели ссылка на скачивание не задана",true); return; } const btn=$("#btnDownloadStt"); btn.disabled=true; btn.textContent="⏳ загрузка…"; let res; if(id==="gigaam-v4"){ res=await call("model_download",{url:m.url,name:"gigaam-v4.bin",target_subdir:"gigaam-v4"}); if(res.ok){ const p=(($("#modelsDir").value||"").replace(/\\+$/,""))+"\\gigaam-v4"; await call("set_stt_model",{path:p,engine:"gigaam"}); $("#sttModelPath").value=p; } } else { const fname=decodeURIComponent((m.url.split("/").pop()||"").split("?")[0])||(id+".bin"); res=await call("model_download",{url:m.url,name:fname,target_subdir:m.target_subdir||id}); if(res.ok){ const p=m.target_subdir?((($("#modelsDir").value||"").replace(/\\+$/,""))+"\\"+m.target_subdir):(res.path||""); $("#sttModelPath").value=p; await call("set_stt_model",{path:p,engine:eng}); } } btn.disabled=false; btn.textContent="↓ Скачать выбранную модель"; if(res.ok){ toast("Модель скачана в выбранную папку"); refreshModels(); } else toast(res.error,true); });
   // ===== Старт =====
   async function init(){
     boot=await call("boot",{});

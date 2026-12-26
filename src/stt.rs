@@ -1,9 +1,13 @@
-﻿//! STT Engine Abstraction: трейт SttEngine, локальные движки через sherpa-onnx CLI
+//! STT Engine Abstraction: трейт SttEngine, локальные движки через sherpa-onnx CLI
 //! (GigaAM v4 / Whisper / Parakeet / Vosk), облачный HTTP-адаптер.
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct SttRequest {
@@ -34,12 +38,153 @@ pub struct SherpaEngine {
     pub threads: u32,
 }
 
+fn find_server_exe(base: &Path) -> Option<PathBuf> {
+    [base.join("sherpa").join("sherpa-onnx-offline-websocket-server.exe"), base.join("sherpa-onnx-offline-websocket-server.exe"), base.join("bin").join("sherpa-onnx-offline-websocket-server.exe")].into_iter().find(|p| p.exists())
+}
+
 impl SherpaEngine {
     pub fn from_config(cfg: &crate::config::Config, models_dir: &Path) -> Option<SherpaEngine> {
         let base = PathBuf::from(&cfg.engines_dir);
-        let exe = [base.join("sherpa").join("sherpa-onnx-offline.exe"), base.join("sherpa-onnx-offline.exe"), base.join("bin").join("sherpa-onnx-offline.exe")].into_iter().find(|p| p.exists()).unwrap_or_else(|| base.join("sherpa").join("sherpa-onnx-offline.exe"));
+        let exe = find_server_exe(&base)?;
         let model_dir = resolve_model_dir(&cfg.stt_engine, &cfg.stt_model_path, models_dir)?;
         Some(SherpaEngine { engine: cfg.stt_engine.clone(), model_dir, exe, threads: default_threads() })
+    }
+    /// Готовит ASCII-каталог с моделью и возвращает аргументы запуска сервера sherpa-onnx.
+    fn prepare(&self) -> Result<(PathBuf, Vec<String>), String> {
+        let nested = self.model_dir.join("gigaam-v4-rnnt");
+        let dir = if nested.join("tokens.txt").exists() { &nested } else { &self.model_dir };
+        let exe_dir = self.exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+        let stage = exe_dir.join("stt_stage");
+        std::fs::create_dir_all(&stage).map_err(|e| format!("Не удалось создать каталог STT: {e}"))?;
+        let stage_file = |name: &str, src: &std::path::Path| -> Result<String, String> {
+            let dst = stage.join(name);
+            let same = dst.exists() && std::fs::metadata(&dst).ok().map(|m| m.len()) == std::fs::metadata(src).ok().map(|m| m.len());
+            if !same {
+                let _ = std::fs::remove_file(&dst);
+                if std::fs::hard_link(src, &dst).is_err() { std::fs::copy(src, &dst).map_err(|e| format!("Не удалось подготовить файл модели {name}: {e}"))?; }
+            }
+            Ok(name.to_string())
+        };
+        if self.engine == "whisper" {
+            let find = |pred: &dyn Fn(&str) -> bool| -> Option<PathBuf> {
+                std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.is_file() && p.file_name().and_then(|s| s.to_str()).map(|n| pred(&n.to_lowercase())).unwrap_or(false))
+            };
+            let enc = find(&|n| n.contains("encoder") && n.ends_with(".onnx"));
+            let dec = find(&|n| n.contains("decoder") && n.ends_with(".onnx"));
+            let tok = find(&|n| n.ends_with(".txt") && n.contains("token"));
+            let (enc, dec, tok) = (enc.ok_or("В папке Whisper не найден encoder ONNX")?, dec.ok_or("В папке Whisper не найден decoder ONNX")?, tok.ok_or("В папке Whisper не найден tokens.txt")?);
+            let en = enc.file_name().and_then(|s| s.to_str()).unwrap_or("encoder.onnx").to_string();
+            let dn = dec.file_name().and_then(|s| s.to_str()).unwrap_or("decoder.onnx").to_string();
+            let tn = tok.file_name().and_then(|s| s.to_str()).unwrap_or("tokens.txt").to_string();
+            let mut args = vec![
+                format!("--whisper-encoder={}", stage_file(&en, &enc)?),
+                format!("--whisper-decoder={}", stage_file(&dn, &dec)?),
+                format!("--tokens={}", stage_file(&tn, &tok)?),
+                "--whisper-language=ru".to_string(),
+                "--whisper-task=transcribe".to_string(),
+                "--model-type=whisper".to_string(),
+                "--decoding-method=greedy_search".to_string(),
+            ];
+            return Ok((stage, args));
+        }
+        let tokens_src = if self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt").exists() { self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt") } else { self.model_dir.join("tokens.txt") };
+        let mut args: Vec<String> = vec![format!("--tokens={}", stage_file("tokens.txt", &tokens_src)?)];
+        let enc = ["encoder.onnx", "encoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let dec = ["decoder.onnx", "decoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let joi = ["joiner.onnx", "joiner.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
+        if let (Some(enc), Some(dec), Some(joi)) = (enc, dec, joi) {
+            let en = enc.file_name().and_then(|s| s.to_str()).unwrap_or("encoder.onnx").to_string();
+            let dn = dec.file_name().and_then(|s| s.to_str()).unwrap_or("decoder.onnx").to_string();
+            let jn = joi.file_name().and_then(|s| s.to_str()).unwrap_or("joiner.onnx").to_string();
+            args.push(format!("--encoder={}", stage_file(&en, &enc)?));
+            args.push(format!("--decoder={}", stage_file(&dn, &dec)?));
+            args.push(format!("--joiner={}", stage_file(&jn, &joi)?));
+            args.push("--decoding-method=modified_beam_search".to_string());
+        } else if dir.join("model.onnx").exists() {
+            args.push(format!("--model={}", stage_file("model.onnx", &dir.join("model.onnx"))?));
+        } else if dir.join("model.int8.onnx").exists() {
+            args.push(format!("--model={}", stage_file("model.int8.onnx", &dir.join("model.int8.onnx"))?));
+        } else {
+            return Err(format!("В папке модели {} не найден файл модели (encoder/decoder/joiner или model.onnx)", dir.display()));
+        }
+        Ok((stage, args))
+    }
+}
+
+struct ServerState { child: Child, port: u16, key: String, exe: PathBuf }
+static WS_SERVER: std::sync::Mutex<Option<ServerState>> = std::sync::Mutex::new(None);
+
+fn free_port() -> Result<u16, String> {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Не удалось выбрать порт STT: {e}"))?;
+    Ok(l.local_addr().map_err(|e| e.to_string())?.port())
+}
+
+/// Запускает один постоянный сервер sherpa-onnx (модель загружается один раз).
+impl SherpaEngine {
+    fn ensure_server(&self) -> Result<u16, String> {
+        let (stage, args) = self.prepare()?;
+        let key = format!("{}|{}|{}", self.exe.display(), stage.display(), args.join(" "));
+        let mut guard = WS_SERVER.lock().map_err(|_| "Блокировка STT недоступна".to_string())?;
+        if let Some(st) = guard.as_mut() {
+            let alive = st.child.try_wait().ok().flatten().is_none();
+            if alive && st.key == key { return Ok(st.port); }
+            let _ = st.child.kill();
+            let _ = st.child.wait();
+        }
+        *guard = None;
+        let port = free_port()?;
+        let mut cmd = Command::new(&self.exe);
+        #[cfg(windows)] { cmd.creation_flags(0x08000000); }
+        cmd.current_dir(&stage);
+        cmd.args(&args);
+        cmd.arg(format!("--port={port}"));
+        cmd.arg("--num-work-threads=1");
+        cmd.arg(format!("--num-threads={}", self.threads));
+        cmd.arg("--provider=cpu");
+        cmd.arg("--max-batch-size=1");
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = cmd.spawn().map_err(|e| format!("Не удалось запустить STT сервер: {e}"))?;
+        let start = Instant::now();
+        loop {
+            if let Ok(Some(status)) = child.try_wait() { return Err(format!("STT сервер завершился при запуске: {status}")); }
+            if let Ok(addr) = format!("127.0.0.1:{port}").parse() {
+                if TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() { break; }
+            }
+            if start.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("STT сервер не запустился за 60 секунд".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        *guard = Some(ServerState { child, port, key, exe: self.exe.clone() });
+        Ok(port)
+    }
+}
+
+/// Прогревает STT-сервер (загружает модель один раз) и проверяет готовность.
+pub fn preload(cfg: &crate::config::Config, models_dir: &Path) -> Result<(), String> {
+    if cfg.stt_engine == "cloud" { return Ok(()); }
+    let e = SherpaEngine::from_config(cfg, models_dir).ok_or_else(|| "Модель STT не найдена".to_string())?;
+    e.ensure_server().map(|_| ())
+}
+
+/// Останавливает фоновый STT-сервер (при сбросе STT и выходе).
+pub fn stop_server() {
+    if let Ok(mut g) = WS_SERVER.lock() {
+        if let Some(mut st) = g.take() {
+            let _ = st.child.kill();
+            let _ = st.child.wait();
+            crate::util::kill_processes_by_image(&st.exe);
+        }
+    }
+}
+
+/// Убирает осиротевшие STT-серверы от прошлых аварийных завершений (только наш путь).
+pub fn cleanup_stale(cfg: &crate::config::Config) {
+    let base = Path::new(&cfg.engines_dir);
+    for p in [base.join("sherpa").join("sherpa-onnx-offline-websocket-server.exe"), base.join("sherpa-onnx-offline-websocket-server.exe"), base.join("bin").join("sherpa-onnx-offline-websocket-server.exe")] {
+        if p.exists() { let _ = crate::util::kill_processes_by_image(&p); }
     }
 }
 
@@ -69,78 +214,122 @@ pub fn resolve_model_dir(engine: &str, configured: &str, models_dir: &Path) -> O
 /// Проверяет наличие исполняемого файла движка и файлов модели STT.
 pub fn validate_local(cfg: &crate::config::Config, models_dir: &Path) -> Result<PathBuf, String> {
     let base = PathBuf::from(&cfg.engines_dir);
-    let exe = [base.join("sherpa").join("sherpa-onnx-offline.exe"), base.join("sherpa-onnx-offline.exe"), base.join("bin").join("sherpa-onnx-offline.exe")].into_iter().find(|p| p.exists())
-        .ok_or_else(|| format!("Не найден движок STT sherpa-onnx в {}", base.display()))?;
+    let exe = find_server_exe(&base).ok_or_else(|| format!("Не найден движок STT sherpa-onnx в {}", base.display()))?;
     let dir = resolve_model_dir(&cfg.stt_engine, &cfg.stt_model_path, models_dir).ok_or_else(|| "Папка модели STT не найдена".to_string())?;
     let nested = dir.join("gigaam-v4-rnnt"); let d = if nested.join("tokens.txt").exists() { &nested } else { &dir };
-    if !d.join("tokens.txt").exists() { return Err(format!("В папке модели STT нет tokens.txt: {}", d.display())); }
-    let has_onnx = ["encoder.onnx","encoder.int8.onnx","model.onnx","model.int8.onnx"].iter().any(|n| d.join(n).exists());
+    let has_tokens = d.join("tokens.txt").exists() || (cfg.stt_engine == "whisper" && std::fs::read_dir(d).map(|rd| rd.flatten().any(|e| { let n = e.file_name().to_string_lossy().to_lowercase(); n.ends_with(".txt") && n.contains("token") })).unwrap_or(false));
+    if !has_tokens { return Err(format!("В папке модели STT нет tokens.txt: {}", d.display())); }
+    let has_onnx = if cfg.stt_engine == "whisper" {
+        let rd = std::fs::read_dir(d).ok(); let names: Vec<String> = rd.map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect()).unwrap_or_default();
+        names.iter().any(|n| n.contains("encoder") && n.ends_with(".onnx")) && names.iter().any(|n| n.contains("decoder") && n.ends_with(".onnx"))
+    } else { ["encoder.onnx","encoder.int8.onnx","decoder.onnx","joiner.onnx","joiner.int8.onnx","model.onnx","model.int8.onnx"].iter().any(|n| d.join(n).exists()) };
     if !has_onnx { return Err(format!("В папке модели STT нет файлов ONNX: {}", d.display())); }
     if !exe.exists() { return Err(format!("Не найден движок STT: {}", exe.display())); }
     Ok(dir)
 }
+
+fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("Аудио не прочитано: {e}"))?;
+    let mut off = 12usize;
+    let mut rate = 16000u32;
+    let mut data_off = 0usize;
+    let mut data_len = 0usize;
+    while off + 8 <= b.len() {
+        let id = &b[off..off + 4];
+        let sz = u32::from_le_bytes([b[off+4], b[off+5], b[off+6], b[off+7]]) as usize;
+        if id == b"fmt " && off + 14 <= b.len() { rate = u16::from_le_bytes([b[off+12], b[off+13]]) as u32; }
+        if id == b"data" { data_off = off + 8; data_len = sz.min(b.len() - data_off); break; }
+        off += 8 + sz + (sz & 1);
+    }
+    if data_off == 0 || data_len == 0 { return Err("В WAV не найден блок data".into()); }
+    let mut samples: Vec<f32> = b[data_off..data_off + data_len].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+    if rate != crate::audio::TARGET_RATE {
+        samples = crate::audio::Resampler::new(rate).process(&samples);
+    }
+    Ok(samples)
+}
+
+fn write_frame(s: &mut TcpStream, payload: &[u8], opcode: u8) -> std::io::Result<()> {
+    let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+    let mut hdr = Vec::with_capacity(14);
+    hdr.push(0x80 | opcode);
+    let n = payload.len();
+    if n < 126 { hdr.push(0x80 | n as u8); }
+    else if n <= 65535 { hdr.push(0x80 | 126); hdr.extend_from_slice(&(n as u16).to_be_bytes()); }
+    else { hdr.push(0x80 | 127); hdr.extend_from_slice(&(n as u64).to_be_bytes()); }
+    hdr.extend_from_slice(&mask);
+    let masked: Vec<u8> = payload.iter().enumerate().map(|(i, &b)| b ^ mask[i % 4]).collect();
+    s.write_all(&hdr)?;
+    s.write_all(&masked)?;
+    s.flush()
+}
+
+fn read_n(s: &mut TcpStream, n: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = vec![0u8; n];
+    s.read_exact(&mut out)?;
+    Ok(out)
+}
+
+fn read_message(s: &mut TcpStream) -> Result<String, String> {
+    let mut data: Vec<u8> = Vec::new();
+    loop {
+        let h = read_n(s, 2).map_err(|e| format!("STT соединение: {e}"))?;
+        let fin = (h[0] & 0x80) != 0;
+        let op = h[0] & 0x0f;
+        let masked = (h[1] & 0x80) != 0;
+        let mut len = (h[1] & 0x7f) as usize;
+        if len == 126 { let b = read_n(s, 2).map_err(|e| e.to_string())?; len = u16::from_be_bytes([b[0], b[1]]) as usize; }
+        else if len == 127 { let b = read_n(s, 8).map_err(|e| e.to_string())?; len = u64::from_be_bytes([b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7]]) as usize; }
+        let mask = if masked { Some(read_n(s, 4).map_err(|e| e.to_string())?) } else { None };
+        let mut payload = read_n(s, len).map_err(|e| e.to_string())?;
+        if let Some(m) = mask { for i in 0..payload.len() { payload[i] ^= m[i % 4]; } }
+        match op {
+            1 | 0 => { data.extend_from_slice(&payload); if fin { return Ok(String::from_utf8_lossy(&data).to_string()); } }
+            9 => { let _ = write_frame(s, &payload, 10); }
+            8 => { return Err(format!("STT сервер закрыл соединение: {}", String::from_utf8_lossy(&payload))); }
+            _ => { if fin && !data.is_empty() { return Ok(String::from_utf8_lossy(&data).to_string()); } }
+        }
+    }
+}
+
+fn ws_transcribe(port: u16, samples: &[f32]) -> Result<String, String> {
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().map_err(|e: std::net::AddrParseError| e.to_string())?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)).map_err(|e| format!("STT соединение: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(180)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let req = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let mut head: Vec<u8> = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        let n = stream.read(&mut b).map_err(|e| e.to_string())?;
+        if n == 0 { break; }
+        head.push(b[0]);
+        if head.len() > 8192 { break; }
+    }
+    if !head.starts_with(b"HTTP/1.1 101") { return Err(format!("STT handshake: {}", String::from_utf8_lossy(&head).lines().next().unwrap_or(""))); }
+    let mut payload = Vec::with_capacity(8 + samples.len() * 4);
+    payload.extend_from_slice(&(crate::audio::TARGET_RATE as i32).to_le_bytes());
+    payload.extend_from_slice(&((samples.len() * 4) as i32).to_le_bytes());
+    for s in samples { payload.extend_from_slice(&s.to_le_bytes()); }
+    for chunk in payload.chunks(10240) { write_frame(&mut stream, chunk, 2).map_err(|e| e.to_string())?; }
+    let msg = read_message(&mut stream)?;
+    let v: serde_json::Value = serde_json::from_str(&msg).unwrap_or(serde_json::Value::Null);
+    let text = v.get("text").and_then(|x| x.as_str()).map(|s| s.to_string()).unwrap_or_else(|| parse_sherpa_text(&msg));
+    Ok(text)
+}
+
 impl SttEngine for SherpaEngine {
     fn name(&self) -> &str { &self.engine }
     fn supports_hotwords(&self) -> bool { self.engine == "gigaam" || self.engine == "vosk" }
     fn supports_dual_head(&self) -> bool { self.engine == "gigaam" }
     fn transcribe(&self, req: &SttRequest) -> Result<SttResult, String> {
-        let nested = self.model_dir.join("gigaam-v4-rnnt");
-        let dir = if nested.join("tokens.txt").exists() { &nested } else { &self.model_dir };
-        let exe_dir = self.exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
-        let stage = exe_dir.join("stt_stage");
-        std::fs::create_dir_all(&stage).map_err(|e| format!("Не удалось создать каталог STT: {e}"))?;
-        let stage_file = |name: &str, src: &std::path::Path| -> Result<String, String> {
-            let dst = stage.join(name);
-            let same = dst.exists() && std::fs::metadata(&dst).ok().map(|m| m.len()) == std::fs::metadata(src).ok().map(|m| m.len());
-            if !same {
-                let _ = std::fs::remove_file(&dst);
-                if std::fs::hard_link(src, &dst).is_err() { std::fs::copy(src, &dst).map_err(|e| format!("Не удалось подготовить файл модели {name}: {e}"))?; }
-            }
-            Ok(name.to_string())
-        };
-        let tokens_src = if self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt").exists() { self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt") } else { self.model_dir.join("tokens.txt") };
-        let tokens_arg = stage_file("tokens.txt", &tokens_src)?;
-        let enc = ["encoder.onnx", "encoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
-        let dec = ["decoder.onnx", "decoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
-        let joi = ["joiner.onnx", "joiner.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
-        let mut args: Vec<String> = vec![format!("--tokens={tokens_arg}")];
-        if let (Some(enc), Some(dec), Some(joi)) = (enc, dec, joi) {
-            let en = enc.file_name().and_then(|s| s.to_str()).unwrap_or("encoder.onnx").to_string();
-            let dn = dec.file_name().and_then(|s| s.to_str()).unwrap_or("decoder.onnx").to_string();
-            let jn = joi.file_name().and_then(|s| s.to_str()).unwrap_or("joiner.onnx").to_string();
-            args.push(format!("--encoder={}", stage_file(&en, &enc)?));
-            args.push(format!("--decoder={}", stage_file(&dn, &dec)?));
-            args.push(format!("--joiner={}", stage_file(&jn, &joi)?));
-            args.push("--decoding-method=modified_beam_search".to_string());
-        } else if dir.join("model.onnx").exists() {
-            args.push(format!("--model={}", stage_file("model.onnx", &dir.join("model.onnx"))?));
-            if self.engine == "whisper" { args.push("--language=ru".to_string()); }
-        } else if dir.join("model.int8.onnx").exists() {
-            args.push(format!("--model={}", stage_file("model.int8.onnx", &dir.join("model.int8.onnx"))?));
-            if self.engine == "whisper" { args.push("--language=ru".to_string()); }
-        } else {
-            return Err(format!("В папке модели {} не найден файл модели (encoder/decoder/joiner или model.onnx)", dir.display()));
-        }
-        std::fs::copy(&req.audio_path, stage.join("chunk.wav")).map_err(|e| format!("Не удалось подготовить аудио для STT: {e}"))?;
-        args.push(format!("--num-threads={}", self.threads));
-        args.push("--provider=cpu".to_string());
-        args.push("--print-args=false".to_string());
-        args.push("chunk.wav".to_string());
-        let mut cmd = Command::new(&self.exe);
-        #[cfg(windows)] { cmd.creation_flags(0x08000000); }
-        cmd.current_dir(&stage);
-        cmd.args(&args);
-        let out = cmd.output().map_err(|e| format!("Не удалось запустить sherpa-onnx: {e}"))?;
-        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-        if !out.status.success() {
-            let tail: String = stderr.chars().rev().take(400).collect::<String>().chars().rev().collect();
-            return Err(format!("sherpa-onnx завершился с ошибкой: {tail}"));
-        }
-        let text = parse_sherpa_text(&stdout);
+        let port = self.ensure_server()?;
+        let samples = read_wav_samples(&req.audio_path)?;
+        let text = ws_transcribe(port, &samples)?;
         Ok(SttResult { text: text.trim().to_string(), engine: self.engine.clone() })
     }
-
+    fn unload(&mut self) { stop_server(); }
 }
 
 /// sherpa-onnx-offline печатает результат в stdout; берём текст после маркера или последнюю непустую строку.
@@ -220,10 +409,11 @@ mod tests {
         let model = std::path::PathBuf::from("D:\\AI\\Локальные модели\\gigaam-v4");
         let audio = std::path::PathBuf::from("D:\\AI\\PROTOFON\\tmp\\test_russian.wav");
         if !model.exists() || !audio.exists() { eprintln!("skip: missing model/audio"); return; }
-        let exe = std::path::PathBuf::from("D:\\AI\\PROTOFON\\engines\\sherpa\\sherpa-onnx-offline.exe");
+        let exe = std::path::PathBuf::from("D:\\AI\\PROTOFON\\engines\\sherpa\\sherpa-onnx-offline-websocket-server.exe");
         let eng = SherpaEngine { engine: "gigaam".into(), model_dir: model, exe, threads: 4 };
         let res = eng.transcribe(&SttRequest { audio_path: audio, tail: String::new(), hotwords: vec![], language: "ru".into() }).expect("transcribe");
         eprintln!("TRANSCRIPT: {}", res.text);
+        stop_server();
         assert!(res.text.to_lowercase().contains("протофон") || res.text.to_lowercase().contains("проверка"), "unexpected: {}", res.text);
     }
 }

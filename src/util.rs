@@ -1,4 +1,4 @@
-﻿//! РЈС‚РёР»РёС‚С‹: РІСЂРµРјСЏ, С„РѕСЂРјР°С‚РёСЂРѕРІР°РЅРёРµ, WAV.
+//! РЈС‚РёР»РёС‚С‹: РІСЂРµРјСЏ, С„РѕСЂРјР°С‚РёСЂРѕРІР°РЅРёРµ, WAV.
 use std::time::{SystemTime as StdSystemTime, UNIX_EPOCH};
 
 #[repr(C)]
@@ -99,4 +99,71 @@ pub fn write_wav(path: &std::path::Path, samples: &[f32], sample_rate: u32) -> s
     }
     let mut f = std::fs::File::create(path)?;
     f.write_all(&out)
+}
+
+#[repr(C)]
+struct ProcessEntry32W {
+    dw_size: u32,
+    cnt_usage: u32,
+    th32_process_id: u32,
+    th32_default_heap_id: usize,
+    th32_module_id: u32,
+    cnt_threads: u32,
+    th32_parent_process_id: u32,
+    pc_pri_class_base: i32,
+    dw_flags: u32,
+    sz_exe_file: [u16; 260],
+}
+
+#[link(name = "kernel32", kind = "raw-dylib")]
+extern "system" {
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut core::ffi::c_void;
+    fn Process32FirstW(snap: *mut core::ffi::c_void, pe: *mut ProcessEntry32W) -> i32;
+    fn Process32NextW(snap: *mut core::ffi::c_void, pe: *mut ProcessEntry32W) -> i32;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+    fn QueryFullProcessImageNameW(h: *mut core::ffi::c_void, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
+    fn TerminateProcess(h: *mut core::ffi::c_void, code: u32) -> i32;
+    fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
+    fn GetCurrentProcessId() -> u32;
+}
+
+/// Завершает процессы, чей исполняемый файл совпадает с target (например, наши дочерние llama-server/sherpa).
+/// Чужие серверы (LM Studio, cognee) не затрагиваются: сравнение идёт по полному пути образа.
+pub fn kill_processes_by_image(target: &std::path::Path) -> usize {
+    if !target.exists() { return 0; }
+    let target_norm = target.to_string_lossy().replace('/', "\\").to_lowercase();
+    let target_name = target.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if target_norm.is_empty() || target_name.is_empty() { return 0; }
+    let mut killed = 0usize;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(0x2, 0);
+        if snap.is_null() || snap == (-1isize) as *mut core::ffi::c_void { return 0; }
+        let mut pe: ProcessEntry32W = std::mem::zeroed();
+        pe.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        let me = GetCurrentProcessId();
+        let mut ok = Process32FirstW(snap, &mut pe) != 0;
+        while ok {
+            let pid = pe.th32_process_id;
+            let name_end = pe.sz_exe_file.iter().position(|&c| c == 0).unwrap_or(pe.sz_exe_file.len());
+            let name = String::from_utf16_lossy(&pe.sz_exe_file[..name_end]).to_lowercase();
+            if pid != 0 && pid != me && name == target_name {
+                let h = OpenProcess(0x0001 | 0x1000, 0, pid);
+                if !h.is_null() {
+                    let mut buf = [0u16; 1024];
+                    let mut len = buf.len() as u32;
+                    if QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0 {
+                        let full = String::from_utf16_lossy(&buf[..len as usize]).replace('/', "\\").to_lowercase();
+                        if full == target_norm {
+                            if TerminateProcess(h, 1) != 0 { killed += 1; }
+                        }
+                    }
+                    CloseHandle(h);
+                }
+            }
+            pe.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            ok = Process32NextW(snap, &mut pe) != 0;
+        }
+        CloseHandle(snap);
+    }
+    killed
 }

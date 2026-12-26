@@ -26,6 +26,7 @@ struct ServerState {
 }
 
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
+static LAST_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn exe_path(engines_dir: &Path) -> PathBuf {
     for p in [engines_dir.join("llama").join("llama-server.exe"), engines_dir.join("llama-server.exe"), engines_dir.join("bin").join("llama-server.exe")] {
@@ -93,6 +94,7 @@ pub fn http_post_json(port: u16, path: &str, body: &str, timeout_ms: u64) -> Res
 
 /// Запускает llama-server, если он ещё не запущен; возвращает признак «только что запущен».
 pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32, ctx_size: u32) -> Result<bool, String> {
+    if let Ok(mut g) = LAST_EXE.lock() { *g = Some(exe.to_path_buf()); }
     if !exe.exists() { return Err(format!("llama-server не найден: {}", exe.display())); }
     if !model.exists() { return Err(format!("Файл модели LLM не найден: {}", model.display())); }
     let mut guard = SERVER.lock().unwrap();
@@ -179,14 +181,32 @@ pub fn status(port: u16, model: &Path) -> Result<LlmServerStatus, String> {
 /// Остановить сервер и освободить память (остывание/выгрузка).
 pub fn stop() -> Result<(), String> {
     let mut guard = SERVER.lock().unwrap();
+    let mut port = None;
     if let Some(st) = guard.as_mut() {
+        port = Some(st.port);
         if let Some(mut c) = st.child.take() {
             let _ = c.kill();
             let _ = c.wait();
         }
     }
     *guard = None;
+    drop(guard);
+    if let Some(exe) = LAST_EXE.lock().ok().and_then(|g| g.clone()) {
+        crate::util::kill_processes_by_image(&exe);
+    }
+    if let Some(p) = port {
+        for _ in 0..60 {
+            if std::net::TcpStream::connect_timeout(&format!("127.0.0.1:{p}").parse().unwrap_or_else(|_| "127.0.0.1:1".parse().unwrap()), std::time::Duration::from_millis(100)).is_err() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
     Ok(())
+}
+
+/// Убивает оставшиеся от прошлых запусков процессы нашего llama-server (только по полному пути).
+pub fn cleanup_stale(exe: &Path) {
+    if let Ok(mut g) = LAST_EXE.lock() { *g = Some(exe.to_path_buf()); }
+    let _ = crate::util::kill_processes_by_image(exe);
 }
 
 /// Генерация через llama-server (модель автоматически пробуждается запросом).

@@ -334,7 +334,7 @@ pub fn stop_recording(session: &Arc<Session>) {
         let snapshot = session.sink.ring.lock().unwrap().snapshot();
         let rem = (total - processed) as usize;
         let take = rem.min(snapshot.len());
-        if take > TARGET_RATE as usize / 2 {
+        if take > TARGET_RATE as usize * 3 / 2 {
             let chunk = &snapshot[snapshot.len() - take..];
             if is_speech(chunk, session.cfg.vad_threshold) {
                 process_chunk(session, chunk, processed, total, 0);

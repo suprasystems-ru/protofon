@@ -35,6 +35,9 @@ fn main() {
     }
     // 2. Environment Sanitizer до инициализации рантаймов.
     sanitizer::sanitize(&app_root.root);
+    let cfg0 = config::Config::load(&app_root.config_path());
+    llm_server::cleanup_stale(&llm::resolve_server_exe(&cfg0));
+    stt::cleanup_stale(&cfg0);
     let log = logging::Logger::new(&app_root.logs());
     log.info(&format!("Запуск PROTOFON 1.0.0, APP_ROOT={}", app_root.root.display()));
 
@@ -104,6 +107,7 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let _ = child.kill();
+    stt::stop_server();
     let _ = llm_server::stop();
     log.info("Окно закрыто, завершение");
 }

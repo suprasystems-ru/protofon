@@ -162,10 +162,80 @@ unsafe fn vt_call1_p(obj: *mut core::ffi::c_void, slot: usize, a: *mut core::ffi
 
 pub struct DeviceInfo { pub id: String, pub name: String }
 
-/// Перечисление устройств: по умолчанию используется системное устройство (пустой id).
+#[repr(C)]
+struct PropVariant { vt: u16, r1: u16, r2: u16, r3: u16, data: [u64; 2] }
+
+const IID_IMMDEVICE_OPEN: u32 = 4;
+const PKEY_FRIENDLY_NAME: PropertyKey = PropertyKey { fmtid: Guid { data1: 0xA45C254E, data2: 0xDF1C, data3: 0x4EFD, data4: [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0] }, pid: 14 };
+const DEVICE_STATE_ACTIVE: u32 = 1;
+const STGM_READ: u32 = 0;
+
+/// Перечисление активных устройств через IMMDeviceEnumerator. direction: 0 — вывод, 1 — ввод.
 pub unsafe fn enumerate_devices(direction: i32) -> Vec<DeviceInfo> {
-    let name = if direction == 0 { "Системный звук (по умолчанию)" } else { "Микрофон (по умолчанию)" };
-    vec![DeviceInfo { id: String::new(), name: name.to_string() }]
+    let fallback_name = if direction == 0 { "Системный звук (по умолчанию)" } else { "Микрофон (по умолчанию)" };
+    let fallback = vec![DeviceInfo { id: String::new(), name: fallback_name.to_string() }];
+    let hr = CoInitializeEx(std::ptr::null_mut(), COINIT_MULTITHREADED);
+    let co_ok = hr >= 0 || hr == RPC_E_CHANGED_MODE;
+    let result = (|| -> Vec<DeviceInfo> {
+        let mut enum_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let hr = CoCreateInstance(&CLSID_MMDEVICE_ENUMERATOR, std::ptr::null_mut(), CLSCTX_ALL, &IID_IMMDEVICE_ENUMERATOR, &mut enum_ptr);
+        if hr < 0 || enum_ptr.is_null() { return Vec::new(); }
+        let flow = if direction == 0 { 0u32 } else { 1u32 };
+        let enum_eps: extern "system" fn(*mut core::ffi::c_void, u32, u32, *mut *mut core::ffi::c_void) -> isize = { let v = *(enum_ptr as *mut VT); std::mem::transmute(*v.add(3)) };
+        let mut coll: *mut core::ffi::c_void = std::ptr::null_mut();
+        let hr = enum_eps(enum_ptr, flow, DEVICE_STATE_ACTIVE, &mut coll);
+        if hr < 0 || coll.is_null() { return Vec::new(); }
+        // Идентификатор устройства по умолчанию, чтобы пометить его в списке.
+        let get_default: extern "system" fn(*mut core::ffi::c_void, u32, i32, *mut *mut core::ffi::c_void) -> isize = { let v = *(enum_ptr as *mut VT); std::mem::transmute(*v.add(4)) };
+        let mut def_dev: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut default_id = String::new();
+        if get_default(enum_ptr, flow, E_ALL, &mut def_dev) >= 0 && !def_dev.is_null() {
+            let get_id: extern "system" fn(*mut core::ffi::c_void, *mut *mut u16) -> isize = { let v = *(def_dev as *mut VT); std::mem::transmute(*v.add(5)) };
+            let mut p: *mut u16 = std::ptr::null_mut();
+            if get_id(def_dev, &mut p) >= 0 && !p.is_null() { default_id = pwstr_to_string(p); CoTaskMemFree(p as *mut core::ffi::c_void); }
+            let release: extern "system" fn(*mut core::ffi::c_void) -> u32 = { let v = *(def_dev as *mut VT); std::mem::transmute(*v.add(2)) };
+            release(def_dev);
+        }
+        let get_count: extern "system" fn(*mut core::ffi::c_void, *mut u32) -> isize = { let v = *(coll as *mut VT); std::mem::transmute(*v.add(3)) };
+        let item: extern "system" fn(*mut core::ffi::c_void, u32, *mut *mut core::ffi::c_void) -> isize = { let v = *(coll as *mut VT); std::mem::transmute(*v.add(4)) };
+        let mut count = 0u32;
+        let _ = get_count(coll, &mut count);
+        let mut out = Vec::new();
+        for i in 0..count.min(64) {
+            let mut dev: *mut core::ffi::c_void = std::ptr::null_mut();
+            if item(coll, i, &mut dev) < 0 || dev.is_null() { continue; }
+            let get_id: extern "system" fn(*mut core::ffi::c_void, *mut *mut u16) -> isize = { let v = *(dev as *mut VT); std::mem::transmute(*v.add(5)) };
+            let mut id_ptr: *mut u16 = std::ptr::null_mut();
+            let mut id = String::new();
+            if get_id(dev, &mut id_ptr) >= 0 && !id_ptr.is_null() { id = pwstr_to_string(id_ptr); CoTaskMemFree(id_ptr as *mut core::ffi::c_void); }
+            if id.is_empty() { let release: extern "system" fn(*mut core::ffi::c_void) -> u32 = { let v = *(dev as *mut VT); std::mem::transmute(*v.add(2)) }; release(dev); continue; }
+            let mut name = String::new();
+            let open_store: extern "system" fn(*mut core::ffi::c_void, u32, *mut *mut core::ffi::c_void) -> isize = { let v = *(dev as *mut VT); std::mem::transmute(*v.add(4)) };
+            let mut store: *mut core::ffi::c_void = std::ptr::null_mut();
+            if open_store(dev, STGM_READ, &mut store) >= 0 && !store.is_null() {
+                let get_value: extern "system" fn(*mut core::ffi::c_void, *const PropertyKey, *mut PropVariant) -> isize = { let v = *(store as *mut VT); std::mem::transmute(*v.add(5)) };
+                let mut pv = PropVariant { vt: 0, r1: 0, r2: 0, r3: 0, data: [0, 0] };
+                if get_value(store, &PKEY_FRIENDLY_NAME, &mut pv) >= 0 && pv.vt == 31 {
+                    let p = pv.data[0] as *mut u16;
+                    if !p.is_null() { name = pwstr_to_string(p); CoTaskMemFree(p as *mut core::ffi::c_void); }
+                }
+                let release_store: extern "system" fn(*mut core::ffi::c_void) -> u32 = { let v = *(store as *mut VT); std::mem::transmute(*v.add(2)) };
+                release_store(store);
+            }
+            if name.is_empty() { name = format!("Аудиоустройство {}", i + 1); }
+            if id == default_id { name.push_str(" (по умолчанию)"); }
+            let release: extern "system" fn(*mut core::ffi::c_void) -> u32 = { let v = *(dev as *mut VT); std::mem::transmute(*v.add(2)) };
+            release(dev);
+            out.push(DeviceInfo { id, name });
+        }
+        let release_coll: extern "system" fn(*mut core::ffi::c_void) -> u32 = { let v = *(coll as *mut VT); std::mem::transmute(*v.add(2)) };
+        release_coll(coll);
+        let release_enum: extern "system" fn(*mut core::ffi::c_void) -> u32 = { let v = *(enum_ptr as *mut VT); std::mem::transmute(*v.add(2)) };
+        release_enum(enum_ptr);
+        out
+    })();
+    if co_ok { CoUninitialize(); }
+    if result.is_empty() { fallback } else { result }
 }
 
 unsafe fn pwstr_to_string(p: *mut u16) -> String {
@@ -225,16 +295,37 @@ fn capture_thread(direction: i32, device_id: &str, sink: Arc<AudioSink>, stop: A
         let hr = CoCreateInstance(&CLSID_MMDEVICE_ENUMERATOR, std::ptr::null_mut(), CLSCTX_ALL, &IID_IMMDEVICE_ENUMERATOR, &mut enum_ptr);
         if hr < 0 { return Err(format!("IMMDeviceEnumerator: hr=0x{hr:08X}")); }
         let client = activate_endpoint(enum_ptr, direction, device_id)?;
-        // IAudioClient: Initialize (slot 3), GetService (slot 14), Start (slot 10), Stop (slot 11)
+        // Get native mix format (slot 8): позволяет корректно работать с разными драйверами и loopback.
+        let get_mix: extern "system" fn(*mut core::ffi::c_void, *mut *mut u8) -> isize = { let v = *(client as *mut VT); std::mem::transmute(*v.add(8)) };
+        let mut fmt: *mut u8 = std::ptr::null_mut();
+        let hr = get_mix(client, &mut fmt);
+        if hr < 0 || fmt.is_null() { return Err(format!("IAudioClient::GetMixFormat: hr=0x{hr:08X}")); }
+        let fmt_tag = *(fmt as *const u16);
+        let channels = *(fmt.add(2) as *const u16) as usize;
+        let rate = *(fmt.add(4) as *const u32);
+        let block_align = *(fmt.add(12) as *const u16) as usize;
+        let bits = *(fmt.add(14) as *const u16) as usize;
+        let mut is_float = fmt_tag == 3;
+        let mut is_pcm = fmt_tag == 1;
+        if fmt_tag == 0xFFFE {
+            let sub_id = *(fmt.add(24) as *const u32);
+            is_float = sub_id == 3;
+            is_pcm = sub_id == 1;
+        }
+        if channels == 0 || rate == 0 || block_align == 0 || (!is_float && !is_pcm) {
+            CoTaskMemFree(fmt as *mut core::ffi::c_void);
+            return Err(format!("Неподдерживаемый формат устройства: tag={fmt_tag} channels={channels} rate={rate} bits={bits}"));
+        }
+        // IAudioClient: Initialize (slot 3), Start (slot 10), Stop (slot 11), GetService (slot 14)
         const SLOT_INITIALIZE: usize = 3;
         const SLOT_START: usize = 10;
         const SLOT_STOP: usize = 11;
         const SLOT_GETSERVICE: usize = 14;
-        // Сборка WAVEFORMATEX: 16 kHz, 1 канал, 16 бит, PCM; для loopback — с autoconvert.
-        let wf = WaveFormat { format_tag: 1, channels: 1, samples_per_sec: TARGET_RATE, avg_bytes_per_sec: TARGET_RATE * 2, block_align: 2, bits_per_sample: 16, cb_size: 0 };
-        let flags = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY } else { AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY };
-        let init: extern "system" fn(*mut core::ffi::c_void, i32, u32, i64, i64, *const WaveFormat, *const Guid) -> isize = { let v = *(client as *mut VT); std::mem::transmute(*v.add(SLOT_INITIALIZE)) };
-        let hr = init(client, AUDCLNT_SHAREMODE_SHARED, flags, 100_000_000, 0, &wf, std::ptr::null());
+        let flags = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0u32 };
+        let init: extern "system" fn(*mut core::ffi::c_void, i32, u32, i64, i64, *const u8, *const Guid) -> isize = { let v = *(client as *mut VT); std::mem::transmute(*v.add(SLOT_INITIALIZE)) };
+        let mut hr = init(client, AUDCLNT_SHAREMODE_SHARED, flags, 10_000_000, 0, fmt as *const u8, std::ptr::null());
+        if hr < 0 { hr = init(client, AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, fmt as *const u8, std::ptr::null()); }
+        CoTaskMemFree(fmt as *mut core::ffi::c_void);
         if hr < 0 { return Err(format!("IAudioClient::Initialize: hr=0x{hr:08X}")); }
         let mut capture: *mut core::ffi::c_void = std::ptr::null_mut();
         let get_service: extern "system" fn(*mut core::ffi::c_void, *const Guid, *mut *mut core::ffi::c_void) -> isize = { let v = *(client as *mut VT); std::mem::transmute(*v.add(SLOT_GETSERVICE)) };
@@ -243,35 +334,57 @@ fn capture_thread(direction: i32, device_id: &str, sink: Arc<AudioSink>, stop: A
         let start: extern "system" fn(*mut core::ffi::c_void) -> isize = { let v = *(client as *mut VT); std::mem::transmute(*v.add(SLOT_START)) };
         let hr = start(client);
         if hr < 0 { return Err(format!("IAudioClient::Start: hr=0x{hr:08X}")); }
-        // IAudioCaptureClient: GetBuffer (slot 3), ReleaseBuffer (slot 4), GetNextPacketSize (slot 5)
         const CC_GETBUFFER: usize = 3;
         const CC_RELEASEBUFFER: usize = 4;
         const CC_NEXTPACKET: usize = 5;
-        let mut scratch: Vec<f32> = Vec::with_capacity(TARGET_RATE as usize * 2);
+        let mut resampler = Resampler::new(rate);
+        let mut mono: Vec<f32> = Vec::new();
         while !stop.load(Ordering::Relaxed) {
             let mut packet = 0u32;
             let next_fn: extern "system" fn(*mut core::ffi::c_void, *mut u32) -> isize = { let v = *(capture as *mut VT); std::mem::transmute(*v.add(CC_NEXTPACKET)) };
             let hr = next_fn(capture, &mut packet);
             if hr < 0 { break; }
-            if packet == 0 { std::thread::sleep(std::time::Duration::from_millis(10)); continue; }
+            if packet == 0 { std::thread::sleep(std::time::Duration::from_millis(5)); continue; }
             let mut data: *mut u8 = std::ptr::null_mut();
             let mut frames = 0u32;
             let mut flags = 0u32;
             let get_buf: extern "system" fn(*mut core::ffi::c_void, *mut *mut u8, *mut u32, *mut u32, *mut u64, *mut u64) -> isize = { let v = *(capture as *mut VT); std::mem::transmute(*v.add(CC_GETBUFFER)) };
             let hr = get_buf(capture, &mut data, &mut frames, &mut flags, std::ptr::null_mut(), std::ptr::null_mut());
             if hr < 0 { break; }
-            if !data.is_null() && frames > 0 {
-                let pcm = std::slice::from_raw_parts(data as *const i16, frames as usize);
-                scratch.clear();
-                scratch.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
-                sink.push(&scratch);
+            let n = frames as usize;
+            if n > 0 {
+                mono.clear();
+                mono.resize(n, 0.0f32);
+                if (flags & 2) == 0 && !data.is_null() {
+                    let bytes = std::slice::from_raw_parts(data, n * block_align);
+                    for i in 0..n {
+                        let base = i * block_align;
+                        let mut sum = 0.0f32;
+                        for c in 0..channels {
+                            let off = base + c * (block_align / channels);
+                            let v = if is_float {
+                                if off + 4 <= bytes.len() { f32::from_le_bytes([bytes[off], bytes[off+1], bytes[off+2], bytes[off+3]]) } else { 0.0 }
+                            } else if bits == 16 {
+                                if off + 2 <= bytes.len() { i16::from_le_bytes([bytes[off], bytes[off+1]]) as f32 / 32768.0 } else { 0.0 }
+                            } else if bits == 24 {
+                                if off + 3 <= bytes.len() { let raw = (bytes[off] as i32) | ((bytes[off+1] as i32) << 8) | ((bytes[off+2] as i32) << 16); let v = if raw & 0x800000 != 0 { raw - 0x1000000 } else { raw }; v as f32 / 8388608.0 } else { 0.0 }
+                            } else if bits == 32 {
+                                if off + 4 <= bytes.len() { i32::from_le_bytes([bytes[off], bytes[off+1], bytes[off+2], bytes[off+3]]) as f32 / 2147483648.0 } else { 0.0 }
+                            } else { 0.0 };
+                            sum += v;
+                        }
+                        mono[i] = sum / channels as f32;
+                    }
+                }
+                let out = resampler.process(&mono);
+                sink.push(&out);
             }
             let rel: extern "system" fn(*mut core::ffi::c_void, u32) -> isize = { let v = *(capture as *mut VT); std::mem::transmute(*v.add(CC_RELEASEBUFFER)) };
             let _ = rel(capture, frames);
         }
         let stop_fn: extern "system" fn(*mut core::ffi::c_void) -> isize = { let v = *(client as *mut VT); std::mem::transmute(*v.add(SLOT_STOP)) };
         let _ = stop_fn(client);
-        if co_ok && hr >= 0 { CoUninitialize(); }
+        if co_ok { CoUninitialize(); }
         Ok(())
     }
 }

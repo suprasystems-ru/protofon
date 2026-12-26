@@ -26,8 +26,8 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "state" => { let s = ctx.session(); let mut st = serde_json::to_value(s.state()).unwrap_or(serde_json::Value::Null); if let Ok(v) = serde_json::to_value(crate::postprocess::llm_server_status(&s)) { st["llm_server"] = v; } st },
         "dirs" => dirs(ctx),
         "devices" => devices(),
-        "stt_load" => { let s = ctx.session(); if s.stt_loading.swap(true, std::sync::atomic::Ordering::SeqCst) { return err("STT уже загружается"); } s.stt_progress.store(10, std::sync::atomic::Ordering::SeqCst); if s.cfg.stt_engine != "cloud" { if let Err(e) = crate::stt::validate_local(&s.cfg, &s.model_dir) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&e); } } s.stt_progress.store(60, std::sync::atomic::Ordering::SeqCst); *s.stt.lock().unwrap() = Some(crate::stt::create(&s.cfg, &s.model_dir)); s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst); s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(100, std::sync::atomic::Ordering::SeqCst); ok("STT загружена") },
-        "stt_reset" => { let s = ctx.session(); engine::stop_recording(&s); *s.stt.lock().unwrap() = None; s.stt_loaded.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); ok("STT выгружена из памяти") },
+        "stt_load" => { let s = ctx.session(); if s.stt_loading.swap(true, std::sync::atomic::Ordering::SeqCst) { return err("STT уже загружается"); } s.stt_progress.store(10, std::sync::atomic::Ordering::SeqCst); if s.cfg.stt_engine != "cloud" { if let Err(e) = crate::stt::validate_local(&s.cfg, &s.model_dir) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&e); } s.stt_progress.store(40, std::sync::atomic::Ordering::SeqCst); if let Err(e) = crate::stt::preload(&s.cfg, &s.model_dir) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&format!("Не удалось загрузить STT: {e}")); } } s.stt_progress.store(80, std::sync::atomic::Ordering::SeqCst); *s.stt.lock().unwrap() = Some(crate::stt::create(&s.cfg, &s.model_dir)); s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst); s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(100, std::sync::atomic::Ordering::SeqCst); ok("STT загружена") },
+        "stt_reset" => { let s = ctx.session(); engine::stop_recording(&s); *s.stt.lock().unwrap() = None; crate::stt::stop_server(); s.stt_loaded.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); ok("STT выгружена из памяти") },
         "llm_load" => { let s = ctx.session(); match crate::postprocess::warm_llm(&s) { Ok(_) => ok("LLM загружена"), Err(e) => err(&e) } },
         "llm_reset" => { match crate::llm_server::stop() { Ok(_) => ok("LLM выгружена из памяти"), Err(e) => err(&e) } },
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
@@ -200,9 +200,27 @@ fn model_download(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let dest_dir = if subdir.is_empty() { dir.clone() } else { dir.join(&subdir) };
     let dest = dest_dir.join(&name);
     let mut cb = |_p: crate::models::DownloadProgress| {};
-    let result = if name == "gigaam-v4.bin" || name == "gigaam-v4" {
+    let result = if name == "gigaam-v4.bin" || name == "gigaam-v4" || subdir == "gigaam-v4" {
         let base = "https://huggingface.co/Altushkins/GigaAM-v4-onnx/resolve/main/gigaam-v4-rnnt/";
         let files = [(format!("{base}encoder.int8.onnx"), "encoder.int8.onnx"), (format!("{base}decoder.onnx"), "decoder.onnx"), (format!("{base}joiner.onnx"), "joiner.onnx"), (format!("{base}tokens.txt"), "tokens.txt"), (format!("{base}bpe.vocab"), "bpe.vocab")];
+        let refs: Vec<(&str, &str)> = files.iter().map(|(u,n)| (u.as_str(), *n)).collect();
+        crate::models::download_files(&refs, &dest_dir, &mut cb).map(|_| dest_dir)
+    } else if subdir == "whisper-small" || subdir == "whisper-medium" {
+        let (repo, prefix) = if subdir == "whisper-small" { ("sherpa-onnx-whisper-small", "small") } else { ("sherpa-onnx-whisper-medium", "medium") };
+        let base = format!("https://huggingface.co/csukuangfj/{repo}/resolve/main/");
+        let names = [format!("{prefix}-encoder.int8.onnx"), format!("{prefix}-decoder.int8.onnx"), format!("{prefix}-tokens.txt")];
+        let files: Vec<(String, String)> = names.iter().map(|n| (format!("{base}{n}"), n.clone())).collect();
+        let refs: Vec<(&str, &str)> = files.iter().map(|(u,n)| (u.as_str(), n.as_str())).collect();
+        crate::models::download_files(&refs, &dest_dir, &mut cb).map(|_| dest_dir)
+    } else if subdir == "parakeet" {
+        let base = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main/";
+        let names = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt", "bpe.vocab"];
+        let files: Vec<(String, String)> = names.iter().map(|n| (format!("{base}{n}"), n.to_string())).collect();
+        let refs: Vec<(&str, &str)> = files.iter().map(|(u,n)| (u.as_str(), n.as_str())).collect();
+        crate::models::download_files(&refs, &dest_dir, &mut cb).map(|_| dest_dir)
+    } else if subdir == "vosk" {
+        let base = "https://huggingface.co/alphacep/vosk-model-small-ru/resolve/main/";
+        let files = [(format!("{base}am/encoder.int8.onnx"), "encoder.int8.onnx"), (format!("{base}am/decoder.int8.onnx"), "decoder.int8.onnx"), (format!("{base}am/joiner.int8.onnx"), "joiner.int8.onnx"), (format!("{base}lang/tokens.txt"), "tokens.txt")];
         let refs: Vec<(&str, &str)> = files.iter().map(|(u,n)| (u.as_str(), *n)).collect();
         crate::models::download_files(&refs, &dest_dir, &mut cb).map(|_| dest_dir)
     } else { crate::models::download_file(&url, &dest, &mut cb).map(|_| dest) };
