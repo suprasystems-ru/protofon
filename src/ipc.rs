@@ -13,6 +13,7 @@ pub struct Ctx {
     pub model_dir: std::sync::Mutex<std::path::PathBuf>,
     pub app_root: std::path::PathBuf,
     pub active_archive: std::sync::Mutex<String>,
+    pub batch: std::sync::Mutex<crate::batch::BatchState>,
 }
 
 impl Ctx {
@@ -200,6 +201,16 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
                 json!({ "ok": true, "id": id, "speakers": book.slots })
             }
         },
+        "batch_list" => { let jobs = ctx.batch.lock().unwrap().snapshot(); json!({ "ok": true, "jobs": jobs }) },
+        "batch_add" => {
+            let p = str_arg(&args, "path");
+            if p.trim().is_empty() { return err("Выберите аудио- или видеофайл"); }
+            let mut st = ctx.batch.lock().unwrap();
+            match st.add(std::path::Path::new(p.trim())) { Ok(id) => json!({"ok":true,"id":id,"message":"Файл добавлен в очередь"}), Err(e) => err(&e) }
+        },
+        "batch_start" => { crate::batch::start_all(ctx.clone()); ok("Очередь запущена") },
+        "batch_cancel" => { let mut st = ctx.batch.lock().unwrap(); st.cancel = true; json!({"ok":true,"message":"Отмена запрошена"}) },
+        "batch_clear" => { let mut st = ctx.batch.lock().unwrap(); st.jobs.retain(|j| matches!(j.status.as_str(), "queued" | "running")); ok("Готовые задачи очищены") },
         "prompts_list" => json!({ "ok": true, "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")) }),
         "prompt_save" => { let t: crate::prompts::PromptTemplate = serde_json::from_value(args.clone()).unwrap_or(crate::prompts::PromptTemplate { id: String::new(), name: String::new(), body: String::new(), builtin: false }); if t.id.is_empty() { return err("Пустой id шаблона"); } match crate::prompts::save(&ctx.app_root.join("prompts"), &t) { Ok(_) => ok("сохранено"), Err(e) => err(&e) } }
         "prompt_reset" => { let id = str_arg(&args, "id"); match crate::prompts::reset_default(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("Шаблон возвращён к умолчанию"), Err(e) => err(&e) } },
@@ -389,7 +400,15 @@ fn export(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let archive_arg = args.get("archive").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let s = ctx.session();
     let cfg = ctx.cfg.lock().unwrap().clone();
-    if kind == "transcript" { body = crate::postprocess::full_transcript(&s, &view); }
+    if !path_arg.is_empty() {
+        if let Some(ext) = std::path::Path::new(&path_arg).extension().and_then(|e| e.to_str()) {
+            let ext = ext.to_lowercase();
+            if ext == "srt" { format = "srt".into(); }
+        }
+    }
+    if kind == "transcript" {
+        body = if format == "srt" { crate::postprocess::to_srt(&s, &view, true) } else { crate::postprocess::full_transcript(&s, &view) };
+    }
     if body.trim().is_empty() {
         let target = if !archive_arg.trim().is_empty() { archive_arg.trim().to_string() } else { ctx.active_archive.lock().unwrap().clone() };
         if !target.is_empty() {
@@ -403,6 +422,7 @@ fn export(ctx: &Arc<Ctx>, args: &Value) -> Value {
         match p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) {
             Some(ext) if ext == "txt" => format = "txt".into(),
             Some(ext) if ext == "md" => format = "md".into(),
+            Some(ext) if ext == "srt" => format = "srt".into(),
             None => { p.set_extension(&format); },
             _ => { p.set_extension(&format); },
         }

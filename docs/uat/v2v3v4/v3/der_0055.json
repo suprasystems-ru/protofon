@@ -1,0 +1,24 @@
+{
+  "der": 0.137238,
+  "miss_rate": 0.00441,
+  "false_alarm_rate": 0.030164,
+  "confusion_rate": 0.102664,
+  "ref_speakers": [
+    "spk0",
+    "spk1"
+  ],
+  "hyp_speakers": [
+    "speaker_00",
+    "speaker_01"
+  ],
+  "speaker_count_ref": 2,
+  "speaker_count_hyp": 2,
+  "mapping": {
+    "speaker_00": "spk0",
+    "speaker_01": "spk1"
+  },
+  "segment_accuracy": 0.740434,
+  "frame_step_ms": 10,
+  "frames": 6000,
+  "reference_speech_sec": 56.69
+}

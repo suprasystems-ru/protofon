@@ -2,7 +2,9 @@
 use std::path::Path;
 
 pub fn export(path: &Path, title: &str, body: &str, meta: &str, format: &str) -> Result<(), String> {
-    let content = if format == "md" {
+    let content = if format == "srt" {
+        body.to_string()
+    } else if format == "md" {
         format!("# {}\n\n_{}_\n\n{}\n", title, meta, body)
     } else {
         format!("{}\n{}\n\n{}\n", title, meta, body)

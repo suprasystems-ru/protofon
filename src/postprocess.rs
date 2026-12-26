@@ -97,3 +97,32 @@ pub fn full_transcript(session: &Arc<Session>, view: &str) -> String {
     }
     out
 }
+
+fn srt_time(ms: u64) -> String {
+    let h = ms / 3_600_000;
+    let m = (ms / 60_000) % 60;
+    let s = (ms / 1000) % 60;
+    let milli = ms % 1000;
+    format!("{h:02}:{m:02}:{s:02},{milli:03}")
+}
+
+/// Экспорт сегментов в SRT (v4): таймкоды и, по желанию, метка спикера.
+pub fn to_srt(session: &Arc<Session>, view: &str, include_speaker: bool) -> String {
+    let segs = session.segments.lock().unwrap();
+    let mut out = String::new();
+    let mut idx = 1usize;
+    for s in segs.iter() {
+        let text = if view == "refined" && !s.refined.is_empty() { &s.refined } else { &s.raw };
+        if text.trim().is_empty() { continue; }
+        let start = s.start_ms;
+        let end = s.end_ms.max(start + 1);
+        out.push_str(&format!("{idx}\n{} --> {}\n", srt_time(start), srt_time(end)));
+        if include_speaker && !s.speaker.trim().is_empty() {
+            out.push_str(&format!("{}: {}\n\n", s.speaker.trim(), text.trim()));
+        } else {
+            out.push_str(&format!("{}\n\n", text.trim()));
+        }
+        idx += 1;
+    }
+    out
+}

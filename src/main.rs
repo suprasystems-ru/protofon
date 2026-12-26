@@ -2,6 +2,7 @@
 //! PROTOFON v1.0 — локальный десктоп-транскрибатор и протоколёр встреч (русский язык).
 //! Zero-Leak Root: всё состояние внутри APP_ROOT.
 mod app_root;
+mod batch;
 mod audio;
 mod config;
 mod engine;
@@ -56,6 +57,7 @@ fn main() {
         model_dir: std::sync::Mutex::new(model_dir),
         app_root: app_root.root.clone(),
         active_archive: std::sync::Mutex::new(String::new()),
+        batch: std::sync::Mutex::new(batch::BatchState::default()),
     });
 
     // 4. Локальный HTTP-сервер UI.

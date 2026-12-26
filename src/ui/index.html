@@ -115,6 +115,7 @@
     <div class="item active" data-view="record"><span class="ic">◉</span>Транскрибация</div>
     <div class="group-label">Обработка</div>
     <div class="item" data-view="archives"><span class="ic">▤</span>Сохранённые транскрибации</div>
+    <div class="item" data-view="batch"><span class="ic">▣</span>Файлы / Очередь</div>
     <div class="item" data-view="glossary"><span class="ic">≡</span>Словарь терминов</div>
     <div class="item" data-view="prompts"><span class="ic">¶</span>Промпты</div>
     <div class="group-label">Ресурсы</div>
@@ -147,6 +148,7 @@
           <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту">↻ Глоссарий</button>
           <button class="ghost small" id="btnExportRaw">↓ .md</button>
           <button class="ghost small" id="btnExportTxt">↓ .txt</button>
+          <button class="ghost small" id="btnExportSrt" title="SRT с таймкодами и спикерами">↓ .srt</button>
         </div>
       </div>
       <div class="transcript" id="transcript"><div class="empty">■ Нажмите «Начать запись», чтобы запустить транскрибацию.</div></div>
@@ -172,6 +174,21 @@
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
       </div>
+    </div>
+    <div class="view" id="view-batch">
+      <h2 class="page-title">Файлы / Очередь<small>аудио и видео · ffmpeg · STT · глоссарий · спикеры · .srt</small></h2>
+      <div class="panel">
+        <div class="row">
+          <input type="text" id="batchPath" class="grow" placeholder="Путь к аудио- или видеофайлу" />
+          <button class="ghost small" id="btnBatchPick">Выбрать файл</button>
+          <button class="primary small" id="btnBatchAdd">＋ В очередь</button>
+          <button class="ghost small" id="btnBatchStart">▶ Старт</button>
+          <button class="danger small" id="btnBatchCancel">■ Отмена</button>
+          <button class="ghost small" id="btnBatchClear">Очистить готовые</button>
+        </div>
+        <div class="hint">Поддерживаются wav/mp3/m4a/aac/ogg/opus/flac/wma и mp4/mkv/webm/mov/avi. Для декодирования нужен ffmpeg в <code>engines/</code> или в PATH. Модель STT должна быть загружена или доступна по пути из настроек.</div>
+      </div>
+      <div class="panel scroll" style="flex:1;min-height:0;"><div id="batchList"><div class="empty">Очередь пуста.</div></div></div>
     </div>
     <div class="view" id="view-glossary">
       <h2 class="page-title">Глоссарий / Термины<small>фонетическое стягивание · Raw / Refined · песочница и пороги</small></h2>
@@ -287,6 +304,8 @@
   let archiveName = "";
   let archiveData = null;
   let archiveSpeakers = [];
+  let batchJobs = [];
+  let batchSig = "";
   let archiveView = "raw";
   let currentArchiveName = "";
   let pendingName = "";
@@ -537,6 +556,7 @@
   $("#btnRefine").addEventListener("click", ()=>runProcess("refine"));
   $("#btnProtocol").addEventListener("click", ()=>runProcess("protocol"));
   async function exportCurrent(format){
+    if(format==="srt" && currentView!=="raw" && currentView!=="refined"){ toast("SRT доступен для транскрипта (Raw/Refined)",true); return; }
     if(currentView==="raw" && !hasRawText() && !currentArchiveName){ toast("Нет текста для выгрузки",true); return; }
     let payload, title;
     if(currentView==="raw"){
@@ -555,6 +575,7 @@
   }
   $("#btnExportRaw").addEventListener("click", ()=>exportCurrent("md"));
   $("#btnExportTxt").addEventListener("click", ()=>exportCurrent("txt"));
+  $("#btnExportSrt").addEventListener("click", ()=>exportCurrent("srt"));
   // ===== Архив =====
   function askRenameArchive(oldName, after){
     if(!oldName){ toast("Выберите транскрибацию",true); return; }
@@ -619,6 +640,31 @@
   // ===== Загрузка моделей =====
   $("#btnLoadStt").addEventListener("click", async function(){ const st=boot&&boot.state; const reset=!!(st&&st.stt_loaded); const r=await call(reset?"stt_reset":"stt_load",{}); if(r.ok) toast(reset?"STT выгружена из памяти":(r.message||"STT загружена")); else toast(r.error,true); refreshState(); });
   $("#btnLoadLlm").addEventListener("click", async function(){ const st=boot&&boot.state; const ls=st&&st.llm_server&&st.llm_server.state; const reset=ls==="ready"||ls==="sleeping"; if(reset){ const r=await call("llm_reset",{}); if(r.ok) toast(r.message||"LLM выгружена из памяти"); else toast(r.error,true); } else { toast("Загрузка LLM…"); const r=await call("llm_load",{}); if(r.ok) toast(r.message||"LLM загружена"); else toast(r.error,true); } refreshState(); });
+  // ===== Файлы / Очередь =====
+  function batchStatusLabel(s){ return {queued:"в очереди",running:"обработка",done:"готово",error:"ошибка",cancelled:"отменено"}[s]||s||""; }
+  function renderBatch(){
+    const box=$("#batchList"); if(!box) return;
+    const sig=JSON.stringify(batchJobs);
+    if(sig===batchSig) return;
+    batchSig=sig;
+    if(!batchJobs.length){ box.innerHTML='<div class="empty">Очередь пуста. Добавьте файл и нажмите «Старт».</div>'; return; }
+    box.innerHTML=batchJobs.map(function(j){
+      const pct=Math.max(0,Math.min(100,Number(j.progress||0)));
+      const open=j.archive?'<button class="ghost small" data-batch-open="'+esc(j.archive)+'">Открыть</button>':'';
+      return '<div class="list-item" style="align-items:flex-start;"><div style="flex:1;min-width:0;"><div class="nm">'+esc(j.title||j.source)+' <span class="badge '+(j.status==="error"?"amber":"")+'">'+esc(batchStatusLabel(j.status))+'</span></div>'
+        +'<div class="meta">'+esc(j.source)+'</div>'
+        +'<div class="meta">'+esc(j.message||"")+'</div>'
+        +'<div style="height:4px;background:var(--bg-elevated);margin-top:5px;border-radius:2px;"><div style="height:4px;width:'+pct+'%;background:var(--accent-amber);border-radius:2px;"></div></div></div>'
+        +'<div class="row" style="flex-wrap:nowrap;">'+open+'</div></div>';
+    }).join("");
+    box.querySelectorAll("[data-batch-open]").forEach(function(b){ b.addEventListener("click", function(){ openBatchArchive(b.dataset.batchOpen); }); });
+  }
+  async function refreshBatch(){ const r=await call("batch_list",{}); if(r&&r.jobs) batchJobs=r.jobs; renderBatch(); }
+  async function openBatchArchive(name){
+    $$("nav.side .item").forEach(x=>x.classList.toggle("active",x.dataset.view==="archives"));
+    $$(".view").forEach(x=>x.classList.toggle("active",x.id==="view-archives"));
+    await refreshArchives(); await openArchive(name);
+  }
   // ===== Глоссарий / Термины =====
   function fillGlossarySettings(){
     const s=glossarySettings||{};
@@ -701,6 +747,12 @@
   $("#btnReapplyGlossaryRecord").addEventListener("click", reapplyGlossary);
   $("#btnAddSpeakerRecord").addEventListener("click", function(){ addSpeakerSlot(""); });
   $("#btnAddSpeakerArchive").addEventListener("click", function(){ if(!archiveData){ toast("Выберите транскрибацию",true); return; } addSpeakerSlot(archiveName); });
+  $("#btnBatchPick").addEventListener("click", async function(){ const p=await call("pick_file",{}); if(p&&p.path) $("#batchPath").value=p.path; });
+  $("#btnBatchAdd").addEventListener("click", async function(){ const p=$("#batchPath").value.trim(); if(!p){ toast("Выберите файл",true); return; } const r=await call("batch_add",{path:p}); if(!r.ok){ toast(r.error,true); return; } $("#batchPath").value=""; batchSig=""; await refreshBatch(); toast("Файл добавлен в очередь"); });
+  $("#btnBatchStart").addEventListener("click", async function(){ const r=await call("batch_start",{}); if(r.ok){ batchSig=""; await refreshBatch(); toast(r.message||"Очередь запущена"); } else toast(r.error,true); });
+  $("#btnBatchCancel").addEventListener("click", async function(){ const r=await call("batch_cancel",{}); if(r.ok){ batchSig=""; await refreshBatch(); toast("Отмена запрошена"); } else toast(r.error,true); });
+  $("#btnBatchClear").addEventListener("click", async function(){ const r=await call("batch_clear",{}); if(r.ok){ batchSig=""; await refreshBatch(); } else toast(r.error,true); });
+  setInterval(refreshBatch, 1500);
   $("#btnTestGlossary").addEventListener("click", async function(){
     const text=$("#sandboxText").value;
     const r=await call("glossary_test",{text:text});
@@ -816,7 +868,7 @@ $("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#s
     $("#dirsInfo").innerHTML="APP_ROOT: "+esc(boot.app_root)+"<br>config.toml: "+esc(boot.app_root)+"\\config.toml<br>prompts: "+esc(boot.app_root)+"\\prompts<br>logs: "+esc(boot.app_root)+"\\logs<br>экспорт: "+esc(cfg.exports_dir||"")+"<br>модели: "+esc(boot.models_dir||cfg.models_dir||"");
     const dev=await call("devices",{}); if(dev&&dev.mic){ const sel=$("#inputDevice"); dev.mic.forEach(function(d){ const o=document.createElement("option"); o.value=d.id; o.textContent=d.name||d.id; sel.appendChild(o); }); if(cfg.input_device) sel.value=cfg.input_device; }
     const btns=$$("#inferenceToggle button"); const mode=cfg.inference_mode||"cpu"; btns.forEach(b=>b.classList.toggle("on",b.dataset.mode===mode));
-    await refreshState(); refreshModels(); seedPrompts();
+    await refreshState(); refreshModels(); await refreshBatch(); seedPrompts();
   }
   async function seedPrompts(){ await loadPrompts(); }
   init();

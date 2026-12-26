@@ -228,7 +228,7 @@ pub fn validate_local(cfg: &crate::config::Config, models_dir: &Path) -> Result<
     Ok(dir)
 }
 
-fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
+pub(crate) fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
     let b = std::fs::read(path).map_err(|e| format!("Аудио не прочитано: {e}"))?;
     let mut off = 12usize;
     let mut rate = 16000u32;
