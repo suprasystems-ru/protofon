@@ -133,6 +133,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
             if h.contains("ok") { return Ok(true); }
         }
         if start.elapsed().as_secs() > 90 {
+            drop(guard);
             let _ = stop();
             return Err("llama-server не ответил за 90 секунд".into());
         }
@@ -147,8 +148,10 @@ pub fn warm(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: 
         "model": "local", "messages": [{"role": "user", "content": "ping"}],
         "max_tokens": 1, "temperature": 0.0, "stream": false
     }).to_string();
-    let _ = http_post_json(port, "/v1/chat/completions", &body, 120_000);
-    status(port, model)
+    http_post_json(port, "/v1/chat/completions", &body, 120_000)?;
+    let st = status(port, model)?;
+    if st.state != "ready" && st.state != "sleeping" { return Err(format!("LLM не готова: {}", st.detail)); }
+    Ok(st)
 }
 
 /// Текущий статус: stopped / loading / ready / sleeping / error.
