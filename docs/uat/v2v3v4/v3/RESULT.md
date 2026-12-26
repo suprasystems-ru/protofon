@@ -12,7 +12,7 @@
 - `Segment.speaker_id` стабилен; `Segment.speaker` — отображаемое имя. Переименование обновляет все реплики с этим id; `full_transcript`, экспорт и LLM получают имена.
 - Архивный текст переписывается: `[00:00] Спикер 1: …` → `[00:00] Иван: …` (raw/refined/protocol).
 - Скриншоты: [ui_speaker_slots_record.png](ui_speaker_slots_record.png), [ui_speaker_slots_archive.png](ui_speaker_slots_archive.png), [ui_speaker_slots_archive_renamed2.png](ui_speaker_slots_archive_renamed2.png).
-- Автотесты: `cargo test` → 28 passed, 3 ignored; `speakers::tests::*`, `engine::tests::v3_speaker_names_apply_to_existing_segments`.
+- Автотесты: `cargo test` → 29 passed, 3 ignored; `speakers::tests::*`, `engine::tests::v3_speaker_names_apply_to_existing_segments`.
 
 ### 1.2. Акустическая диаризация: spike на sherpa-onnx
 
