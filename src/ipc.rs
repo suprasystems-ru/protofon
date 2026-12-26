@@ -32,9 +32,9 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
         "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
-        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); let dir = ctx.app_root.join("transcriptions"); let _ = std::fs::create_dir_all(&dir); let file = dir.join(format!("transcription-{}.txt", crate::util::now_iso().replace(|c| c==':' || c=='T', "-"))); let _ = std::fs::write(&file, text); ok("Запись остановлена и сохранена в разделе «Сохранённые транскрибации»") },
-        "archives_list" => { let dir=ctx.app_root.join("transcriptions"); let mut items=Vec::new(); if let Ok(rd)=std::fs::read_dir(dir){ for e in rd.flatten(){ if e.path().is_file(){ items.push(json!({"name":e.file_name().to_string_lossy(),"path":e.path().display().to_string()})); } } } json!({"ok":true,"items":items}) },
-        "archive_read" => { let p=str_arg(&args,"path"); match std::fs::read_to_string(&p){Ok(text)=>json!({"ok":true,"text":text}),Err(e)=>err(&e.to_string())} },
+        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); match engine::save_archive(&ctx.app_root, &text) { Ok(path) => json!({"ok":true,"message":"Запись остановлена и сохранена в разделе «Сохранённые транскрибации»","name":path.file_name().and_then(|n| n.to_str()).unwrap_or("")}), Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } },
+        "archives_list" => match engine::list_archives(&ctx.app_root) { Ok(items) => json!({"ok":true,"items":items.into_iter().map(|(name,modified)| json!({"name":name,"modified":modified})).collect::<Vec<_>>()}), Err(e) => err(&e) },
+        "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text}),Err(e)=>err(&e)} },
         "clear" => { engine::clear_session(&ctx.session()); ok("Очищено") }
         "save_config" => save_config(ctx, &args),
         "glossary_list" => json!({ "ok": true, "terms": ctx.session().glossary_snapshot().terms }),
@@ -56,6 +56,8 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "set_model_dir" => set_model_dir(ctx, &args),
         "set_stt_model" => set_stt_model(ctx, &args),
         "set_llm_model" => set_llm_model(ctx, &args),
+        "pick_folder" => pick_path(true),
+        "pick_file" => pick_path(false),
         _ => err(&format!("Неизвестная команда: {cmd}")),
     }
 }
@@ -64,6 +66,15 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
 fn ok(msg: &str) -> Value { json!({ "ok": true, "message": msg }) }
 fn err(msg: &str) -> Value { json!({ "ok": false, "error": msg }) }
 fn str_arg(v: &Value, key: &str) -> String { v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string() }
+
+fn pick_path(folder: bool) -> Value {
+    let dialog = rfd::FileDialog::new();
+    let picked = if folder { dialog.pick_folder() } else { dialog.pick_file() };
+    match picked {
+        Some(path) => json!({ "ok": true, "path": path.display().to_string() }),
+        None => json!({ "ok": true, "path": null }),
+    }
+}
 
 fn bootstrap(ctx: &Arc<Ctx>) -> Value {
     let s = ctx.session();

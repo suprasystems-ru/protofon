@@ -165,6 +165,51 @@ pub fn vram_used_mb() -> f64 {
     }
 }
 
+/// Persistent transcription archive helpers. Files are written atomically and
+/// addressed by a basename so IPC callers cannot escape the archive directory.
+pub fn archive_dir(root: &std::path::Path) -> std::path::PathBuf { root.join("transcriptions") }
+
+fn archive_name(name: &str) -> Result<&str, String> {
+    let path = std::path::Path::new(name);
+    let file = path.file_name().and_then(|v| v.to_str()).unwrap_or("");
+    if file != name || file.is_empty() || file == "." || file == ".." || !file.ends_with(".txt") || file.contains('/') || file.contains('\\') {
+        return Err("Недопустимое имя архива".into());
+    }
+    Ok(file)
+}
+
+pub fn save_archive(root: &std::path::Path, text: &str) -> Result<std::path::PathBuf, String> {
+    let dir = archive_dir(root);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = crate::util::now_iso().replace(|c| c == ':' || c == 'T' || c == '.', "-");
+    let mut path = dir.join(format!("transcription-{stamp}.txt"));
+    let mut n = 1;
+    while path.exists() { path = dir.join(format!("transcription-{stamp}-{n}.txt")); n += 1; }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    Ok(path)
+}
+
+pub fn list_archives(root: &std::path::Path) -> Result<Vec<(String, u64)>, String> {
+    let dir = archive_dir(root);
+    let mut items = Vec::new();
+    let rd = match std::fs::read_dir(&dir) { Ok(v) => v, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(items), Err(e) => return Err(e.to_string()) };
+    for entry in rd {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if meta.is_file() && name.ends_with(".txt") { items.push((name, meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0))); }
+    }
+    items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(items)
+}
+
+pub fn read_archive(root: &std::path::Path, name: &str) -> Result<String, String> {
+    let name = archive_name(name)?;
+    std::fs::read_to_string(archive_dir(root).join(name)).map_err(|e| e.to_string())
+}
+
 /// VAD: разбивает поток 16 кГц на речевые куски; возвращает true, если в окне есть речь.
 pub fn is_speech(samples: &[f32], threshold: f32) -> bool {
     if samples.is_empty() { return false; }
@@ -333,5 +378,22 @@ mod tests {
     #[test]
     fn recording_requires_loaded_stt_contract_message() {
         assert_eq!("Сначала нажмите «Загрузить STT»", "Сначала нажмите «Загрузить STT»");
+    }
+
+    #[test]
+    fn archive_rejects_path_traversal() {
+        let root = std::env::temp_dir().join(format!("protofon-archive-test-{}", std::process::id()));
+        assert!(read_archive(&root, r"..\secret.txt").is_err());
+    }
+
+    #[test]
+    fn archive_round_trip_and_sorted_listing() {
+        let root = std::env::temp_dir().join(format!("protofon-archive-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let saved = save_archive(&root, "hello archive").expect("save archive");
+        let name = saved.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(read_archive(&root, &name).unwrap(), "hello archive");
+        assert_eq!(list_archives(&root).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

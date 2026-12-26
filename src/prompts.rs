@@ -71,3 +71,35 @@ pub fn reset_default(dir: &std::path::Path, id: &str) -> Result<(), String> {
     let tpl = default_templates().into_iter().find(|x| x.id == id).ok_or_else(|| "Встроенный шаблон не найден".to_string())?;
     save(dir, &tpl)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_all_always_includes_builtins_and_reads_customized_bodies() {
+        let dir = std::env::temp_dir().join(format!("protofon-prompts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("protocol.md"), "custom protocol").unwrap();
+
+        let templates = load_all(&dir);
+        assert_eq!(templates.iter().filter(|t| t.builtin).count(), 2);
+        assert_eq!(templates[0].id, DEFAULT_REFINE_ID);
+        assert_eq!(templates[1].id, DEFAULT_PROTOCOL_ID);
+        assert_eq!(templates[1].body, "custom protocol");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_default_restores_builtin_body() {
+        let dir = std::env::temp_dir().join(format!("protofon-prompts-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("refine.md"), "custom refine").unwrap();
+
+        reset_default(&dir, DEFAULT_REFINE_ID).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("refine.md")).unwrap(), BUILTIN_REFINE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

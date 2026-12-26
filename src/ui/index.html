@@ -259,6 +259,7 @@
       <div class="panel">
         <div class="row">
           <label class="f" style="flex:1;"><span>Папка моделей (скачивание / поиск)</span><input type="text" id="modelsDir" /></label>
+          <button id="btnPickModelsDir" class="ghost">Выбрать папку…</button>
           <button id="btnApplyModelsDir">Применить</button>
           <button class="ghost" id="btnRefreshModels">⟳ Обновить список</button>
         </div>
@@ -305,7 +306,7 @@
                 <option value="cloud">Облачный STT</option>
               </select>
             </label>
-            <label class="f"><span>Путь к своей папке или файлу модели STT (пусто — искать в папке моделей)</span><input type="text" id="sttModelPath" /></label>
+            <label class="f"><span>Путь к своей папке или файлу модели STT (пусто — искать в папке моделей)</span><div class="row"><input type="text" id="sttModelPath" style="flex:1" /><button type="button" class="ghost" id="btnPickSttModel">Выбрать…</button></div></label>
             <label class="f"><span>Модель Whisper</span>
               <select id="whisperModel"><option value="small">малая</option><option value="medium">средняя</option><option value="large">большая</option></select>
             </label>
@@ -320,7 +321,7 @@
             <label class="f"><span>Движок</span>
               <select id="llmEngine"><option value="local">Локальный llama.cpp</option><option value="cloud">Облачный сервис, совместимый с OpenAI API</option></select>
             </label>
-            <label class="f"><span>Путь к GGUF-файлу / папке модели LLM</span><input type="text" id="llmModelPath" /></label>
+            <label class="f"><span>Путь к GGUF-файлу / папке модели LLM</span><div class="row"><input type="text" id="llmModelPath" style="flex:1" /><button type="button" class="ghost" id="btnPickLlmModel">Выбрать файл…</button></div></label>
             <div class="row" style="margin-top:8px;">
               <label class="f"><span>Адрес сервиса</span><input type="text" id="llmCloudUrl" placeholder="https://api.openai.com/v1" /></label>
               <label class="f"><span>Ключ доступа</span><input type="password" id="llmCloudKey" /></label>
@@ -402,6 +403,7 @@
     const v = it.dataset.view;
     $$(".view").forEach(x => x.classList.toggle("active", x.id === "view-" + v));
     if (v === "post") refreshPostSource();
+    if (v === "archives") refreshArchives();
     if (v === "models") refreshModels();
     if (v === "glossary") renderTerms();
   }));
@@ -502,6 +504,25 @@
     if (r && r.ok !== false) applyState(r);
   }
 
+  async function refreshArchives(){
+    const box = $("#archivesList");
+    box.innerHTML = '<div class="empty">Загрузка архива…</div>';
+    const r = await call("archives_list", {});
+    if (!r.ok) { box.innerHTML = '<div class="empty">' + esc(r.error) + '</div>'; return; }
+    const items = r.items || [];
+    if (!items.length) { box.innerHTML = '<div class="empty">Сохранённых транскрибаций пока нет.</div>'; $("#archiveDetail").value = ""; return; }
+    box.innerHTML = items.map((item, i) => '<button class="list-item" data-archive="' + esc(item.name) + '" style="width:100%;text-align:left;"><span><span class="nm">' + esc(item.name) + '</span><br><span class="meta">' + (item.modified ? new Date(item.modified * 1000).toLocaleString() : "") + '</span></span><span class="badge">Открыть</span></button>').join("");
+    box.querySelectorAll("[data-archive]").forEach(el => el.addEventListener("click", () => readArchive(el.dataset.archive)));
+    if (!$("#archiveDetail").value) readArchive(items[0].name);
+  }
+
+  async function readArchive(name){
+    const detail = $("#archiveDetail");
+    detail.value = "Загрузка…";
+    const r = await call("archive_read", { name });
+    if (r.ok) detail.value = r.text || ""; else { detail.value = ""; toast(r.error, true); }
+  }
+
   $("#btnExportRaw").addEventListener("click", () => doExport("transcript", currentView, "md"));
   $("#btnExportTxt").addEventListener("click", () => doExport("transcript", currentView, "txt"));
   async function doExport(kind, view, format, text, title){
@@ -572,6 +593,19 @@
     const box = $("#promptsList");
     box.innerHTML = prompts.map(p => '<div class="list-item" style="cursor:pointer;" data-id="' + esc(p.id) + '"><div><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.id) + (p.builtin ? " · встроенный" : "") + '</div></div>' + (p.builtin ? '<span class="badge amber">встроенный</span>' : '<span class="badge">свой</span>') + (p.builtin ? '<button class="small" data-reset-prompt="' + esc(p.id) + '">Вернуть по умолчанию</button>' : '') + '</div>').join("");
     box.querySelectorAll("[data-id]").forEach(el => el.addEventListener("click", () => selectPrompt(el.dataset.id)));
+    box.querySelectorAll("[data-reset-prompt]").forEach(btn => btn.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const id = btn.dataset.resetPrompt;
+      const r = await call("prompt_reset", { id });
+      if (!r.ok) { toast(r.error, true); return; }
+      const fresh = await call("prompts_list", {});
+      if (fresh.ok && Array.isArray(fresh.prompts)) {
+        prompts = fresh.prompts;
+        renderPrompts();
+        selectPrompt(id);
+      }
+      toast("Шаблон возвращён к умолчанию");
+    }));
     if (!selectedPromptId && prompts.length) selectPrompt(prompts[0].id);
   }
   function selectPrompt(id){
@@ -647,6 +681,13 @@
     const r = await call("set_model_dir", { path: $("#modelsDir").value });
     if (r.ok) { toast(r.message); refreshModels(); } else toast(r.error, true);
   });
+  async function choosePath(command, target){
+    const r = await call(command);
+    if (r.ok && r.path) { $(target).value = r.path; }
+  }
+  $("#btnPickModelsDir").addEventListener("click", () => choosePath("pick_folder", "#modelsDir"));
+  $("#btnPickSttModel").addEventListener("click", () => choosePath("pick_file", "#sttModelPath"));
+  $("#btnPickLlmModel").addEventListener("click", () => choosePath("pick_file", "#llmModelPath"));
   $("#btnRefreshModels").addEventListener("click", refreshModels);
 
   // ===== Настройки =====
