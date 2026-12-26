@@ -123,12 +123,11 @@
     <div class="group-label">Запись</div>
     <div class="item active" data-view="record"><span class="ic">◉</span>Транскрибация</div>
     <div class="group-label">Обработка</div>
-    <div class="item" data-view="post"><span class="ic">✦</span>Постобработка LLM</div>
+    <div class="item" data-view="archives"><span class="ic">▤</span>Сохранённые транскрибации</div>
     <div class="item" data-view="glossary"><span class="ic">≡</span>Словарь терминов</div>
     <div class="item" data-view="prompts"><span class="ic">¶</span>Промпты</div>
     <div class="group-label">Ресурсы</div>
-    <div class="item" data-view="models"><span class="ic">⬡</span>Модели</div>
-    <div class="item" data-view="settings"><span class="ic">⚙</span>Настройки</div>
+    <div class="item" data-view="settings"><span class="ic">⚙</span>Модели и настройки</div>
   </nav>
   <section class="content">
     <!-- ===================== ТРАНСКРИБАЦИЯ ===================== -->
@@ -138,13 +137,13 @@
         <div class="toolbar">
           <button class="primary" id="btnStart">▶ Начать запись</button>
           <button id="btnPause" disabled>❚❚ Пауза</button>
-          <button id="btnResume" disabled>▶ Продолжить</button>
+          
           <button class="danger" id="btnStop" disabled>■ Остановить</button>
-          <button class="ghost" id="btnClear">✕ Очистить</button>
+          <button class="ghost" id="btnClear">✕ Новая транскрибация</button>
           <div class="spacer"></div>
           <div class="radio-row" id="viewToggle">
             <button data-view="raw" class="on" title="Исходный текст">ИСХОДНЫЙ ТЕКСТ</button>
-            <button data-view="refined" title="Уточнённый текст">УТОЧНЁННЫЙ ТЕКСТ</button>
+            <button data-view="refined" title="Очищенный текст">ОЧИЩЕННЫЙ ТЕКСТ</button>
           </div>
           <button class="ghost small" id="btnExportRaw">↓ Выгрузить в .md</button>
           <button class="ghost small" id="btnExportTxt">↓ Выгрузить в .txt</button>
@@ -202,6 +201,11 @@
       </div>
     </div>
 
+    <div class="view" id="view-archives">
+      <h2 class="page-title">Сохранённые транскрибации<small>остановленные записи и их исходный текст</small></h2>
+      <div class="panel scroll" style="flex:1;min-height:0;"><div id="archivesList" class="list"></div></div>
+      <div class="panel"><textarea id="archiveDetail" style="width:100%;min-height:180px" readonly placeholder="Выберите транскрибацию из списка"></textarea></div>
+    </div>
     <!-- ===================== СЛОВАРЬ ===================== -->
     <div class="view" id="view-glossary">
       <h2 class="page-title">Словарь терминов<small>опорные слова · замена в тексте · глоссарий в промпте LLM</small></h2>
@@ -566,7 +570,7 @@
   // ===== Промпты =====
   function renderPrompts(){
     const box = $("#promptsList");
-    box.innerHTML = prompts.map(p => '<div class="list-item" style="cursor:pointer;" data-id="' + esc(p.id) + '"><div><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.id) + (p.builtin ? " · встроенный" : "") + '</div></div>' + (p.builtin ? '<span class="badge amber">встроенный</span>' : '<span class="badge">свой</span>') + '</div>').join("");
+    box.innerHTML = prompts.map(p => '<div class="list-item" style="cursor:pointer;" data-id="' + esc(p.id) + '"><div><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.id) + (p.builtin ? " · встроенный" : "") + '</div></div>' + (p.builtin ? '<span class="badge amber">встроенный</span>' : '<span class="badge">свой</span>') + (p.builtin ? '<button class="small" data-reset-prompt="' + esc(p.id) + '">Вернуть по умолчанию</button>' : '') + '</div>').join("");
     box.querySelectorAll("[data-id]").forEach(el => el.addEventListener("click", () => selectPrompt(el.dataset.id)));
     if (!selectedPromptId && prompts.length) selectPrompt(prompts[0].id);
   }

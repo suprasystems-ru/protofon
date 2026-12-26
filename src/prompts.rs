@@ -66,3 +66,8 @@ pub fn sanitize_id(id: &str) -> String {
 pub fn render(template: &str, transcript: &str, glossary: &str, date: &str) -> String {
     template.replace("{{transcript}}", transcript).replace("{{glossary}}", glossary).replace("{{date}}", date)
 }
+
+pub fn reset_default(dir: &std::path::Path, id: &str) -> Result<(), String> {
+    let tpl = default_templates().into_iter().find(|x| x.id == id).ok_or_else(|| "Встроенный шаблон не найден".to_string())?;
+    save(dir, &tpl)
+}

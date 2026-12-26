@@ -88,15 +88,25 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 /// Сканирует папку моделей (BYO: любая существующая папка/файл).
 pub fn scan_models_dir(dir: &Path) -> Vec<ModelCard> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir) else { return out };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-            let lower = name.to_lowercase();
-            let kind = if lower.contains("whisper") || lower.contains("gigaam") || lower.contains("parakeet") || lower.contains("vosk") { "stt" } else { "llm" };
-            out.push(ModelCard { id: format!("local-{}", lower), name, kind: kind.into(), engine: "local".into(), size_mb: 0, license: "".into(), url: String::new(), sha256: String::new(), target_subdir: p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string(), description: format!("Найдено в {}, ", p.display()), files: Vec::new() });
+    fn walk(p: &Path, out: &mut Vec<ModelCard>, depth: usize) {
+        if depth > 5 { return; }
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let path=e.path();
+            if path.is_file() {
+                if path.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("gguf")).unwrap_or(false) {
+                    let name=path.file_name().and_then(|x| x.to_str()).unwrap_or("LLM").to_string();
+                    let size=std::fs::metadata(&path).map(|m| m.len()/1024/1024).unwrap_or(0);
+                    out.push(ModelCard{id:format!("local-{}",name.to_lowercase()),name:name.clone(),kind:"llm".into(),engine:"llama.cpp".into(),size_mb:size,license:String::new(),url:String::new(),sha256:String::new(),target_subdir:path.parent().and_then(|x| x.to_str()).unwrap_or("").into(),description:format!("Файл модели LLM: {}",path.display()),files:vec![path.display().to_string()]});
+                }
+            } else if path.is_dir() {
+                let has_tokens=path.join("tokens.txt").exists(); let has_onnx=path.join("model.onnx").exists() || path.join("encoder.onnx").exists() || path.join("encoder.int8.onnx").exists();
+                if has_tokens && has_onnx {
+                    let name=path.file_name().and_then(|x| x.to_str()).unwrap_or("STT").to_string();
+                    out.push(ModelCard{id:format!("local-{}",name.to_lowercase()),name,kind:"stt".into(),engine:"gigaam".into(),size_mb:0,license:String::new(),url:String::new(),sha256:String::new(),target_subdir:path.to_string_lossy().to_string(),description:format!("Папка модели STT: {}",path.display()),files:Vec::new()});
+                } else { walk(&path,out,depth+1); }
+            }
         }
     }
-    out
+    walk(dir,&mut out,0); out.sort_by(|a,b| a.name.to_lowercase().cmp(&b.name.to_lowercase())); out
 }

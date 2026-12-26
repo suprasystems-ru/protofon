@@ -32,7 +32,9 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
         "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
-        "stop" => { let s = ctx.session(); engine::stop_recording(&s); ok("Запись остановлена") }
+        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); let dir = ctx.app_root.join("transcriptions"); let _ = std::fs::create_dir_all(&dir); let file = dir.join(format!("transcription-{}.txt", crate::util::now_iso().replace(|c| c==':' || c=='T', "-"))); let _ = std::fs::write(&file, text); ok("Запись остановлена и сохранена в разделе «Сохранённые транскрибации»") },
+        "archives_list" => { let dir=ctx.app_root.join("transcriptions"); let mut items=Vec::new(); if let Ok(rd)=std::fs::read_dir(dir){ for e in rd.flatten(){ if e.path().is_file(){ items.push(json!({"name":e.file_name().to_string_lossy(),"path":e.path().display().to_string()})); } } } json!({"ok":true,"items":items}) },
+        "archive_read" => { let p=str_arg(&args,"path"); match std::fs::read_to_string(&p){Ok(text)=>json!({"ok":true,"text":text}),Err(e)=>err(&e.to_string())} },
         "clear" => { engine::clear_session(&ctx.session()); ok("Очищено") }
         "save_config" => save_config(ctx, &args),
         "glossary_list" => json!({ "ok": true, "terms": ctx.session().glossary_snapshot().terms }),
@@ -42,6 +44,7 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "glossary_export" => { let p = str_arg(&args, "path"); let fmt = str_arg(&args, "format"); let g = ctx.session().glossary_snapshot(); let res = if fmt == "csv" { g.export_csv(std::path::Path::new(&p)) } else { g.export_txt(std::path::Path::new(&p)) }; match res { Ok(_) => ok("экспортировано"), Err(e) => err(&e) } }
         "prompts_list" => json!({ "ok": true, "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")) }),
         "prompt_save" => { let t: crate::prompts::PromptTemplate = serde_json::from_value(args.clone()).unwrap_or(crate::prompts::PromptTemplate { id: String::new(), name: String::new(), body: String::new(), builtin: false }); if t.id.is_empty() { return err("Пустой id шаблона"); } match crate::prompts::save(&ctx.app_root.join("prompts"), &t) { Ok(_) => ok("сохранено"), Err(e) => err(&e) } }
+        "prompt_reset" => { let id = str_arg(&args, "id"); match crate::prompts::reset_default(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("Шаблон возвращён к умолчанию"), Err(e) => err(&e) } },
         "prompt_delete" => { let id = str_arg(&args, "id"); match crate::prompts::delete(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("удалено"), Err(e) => err(&e) } }
         "postprocess" => postprocess(ctx, &args),
         "export" => export(ctx, &args),
