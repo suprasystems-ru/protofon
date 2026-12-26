@@ -1,5 +1,7 @@
 //! LLM Engine Abstraction: локальный llama.cpp (GGUF) и облачный OpenAI-compatible API.
 //! Режимы инференса: GPU / CPU / Hybrid (n_gpu_layers).
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -29,6 +31,7 @@ impl LlmEngine for LlamaCppEngine {
         if !self.exe.exists() { return Err(format!("llama-cli не найден: {}", self.exe.display())); }
         if !self.model.exists() { return Err(format!("Файл модели LLM не найден: {}", self.model.display())); }
         let mut cmd = Command::new(&self.exe);
+        #[cfg(windows)] { cmd.creation_flags(0x08000000); }
         cmd.arg("-m").arg(&self.model);
         cmd.arg("-ngl").arg(self.gpu_layers.to_string());
         cmd.arg("-t").arg(self.threads.to_string());
@@ -93,6 +96,7 @@ impl LlmEngine for OpenAiCompatEngine {
         let tmp = std::env::temp_dir().join(format!("protofon_llm_{}.json", crate::util::now_unix()));
         std::fs::write(&tmp, body.to_string()).map_err(|e| e.to_string())?;
         let mut cmd = Command::new("curl.exe");
+        #[cfg(windows)] { cmd.creation_flags(0x08000000); }
         cmd.arg("-sS").arg("--max-time").arg("300").arg("-X").arg("POST");
         cmd.arg("-H").arg("Content-Type: application/json");
         if !self.api_key.is_empty() { cmd.arg("-H").arg(format!("Authorization: Bearer {}", self.api_key)); }

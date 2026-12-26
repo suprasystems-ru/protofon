@@ -68,7 +68,17 @@ pub fn run(session: &Arc<Session>, prompt_id: &str, transcript_override: Option<
         let system = "Ты — помощник по протоколированию встреч. Отвечай на русском языке.".to_string();
         let req = LlmRequest { system, prompt: user_prompt, max_tokens: 2048 };
         let out = engine.generate(&req)?;
-        Ok(out)
+        let mut clean = out.trim().to_string();
+        if clean.starts_with("```") {
+            clean = clean.trim_matches('`').trim().to_string();
+            if let Some(rest) = clean.split_once('\n') { clean = rest.1.trim().to_string(); }
+        }
+        if prompt_id == "refine" {
+            for p in ["Расшифровка:", "Очищенный текст:", "Отредактированный текст:", "Текст:"] {
+                if let Some(rest) = clean.strip_prefix(p) { clean = rest.trim_start().to_string(); }
+            }
+        }
+        Ok(clean)
     })();
 
     *session.phase.lock().unwrap() = Phase::Idle;

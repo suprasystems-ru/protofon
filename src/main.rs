@@ -22,6 +22,8 @@ mod webui;
 use std::sync::Arc;
 
 fn main() {
+    // Единственный экземпляр: повторный запуск ярлыка не открывает лишнее окно.
+    if !acquire_single_instance() { return; }
     // 1. Root Resolver + блокирующая проверка прав.
     let app_root = match app_root::AppRoot::from_exe() {
         Ok(r) => r,
@@ -48,6 +50,7 @@ fn main() {
         cfg: std::sync::Mutex::new(cfg),
         model_dir: std::sync::Mutex::new(model_dir),
         app_root: app_root.root.clone(),
+        active_archive: std::sync::Mutex::new(String::new()),
     });
 
     // 4. Локальный HTTP-сервер UI.
@@ -121,6 +124,19 @@ mod tests {
         assert!(args.iter().any(|x| x == "--disable-gpu-compositing"));
     }
 }
+fn acquire_single_instance() -> bool {
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    extern "system" { fn CreateMutexW(attrs: *mut core::ffi::c_void, initial: i32, name: *const u16) -> *mut core::ffi::c_void; }
+    let name: Vec<u16> = "Local\\PROTOFON_SINGLE_INSTANCE".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let h = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
+        if h.is_null() { return true; }
+        if std::io::Error::last_os_error().raw_os_error() == Some(183) { return false; }
+        std::mem::forget(h);
+    }
+    true
+}
+
 fn show_blocking_error(msg: &str) {
     eprintln!("PROTOFON: {msg}");
     #[link(name = "user32", kind = "raw-dylib")]

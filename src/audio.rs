@@ -38,11 +38,12 @@ pub struct AudioSink {
     pub rms: Mutex<f32>,
     pub peak: Mutex<f32>,
     pub frames: AtomicU64,
+    pub last_error: Mutex<String>,
 }
 
 impl AudioSink {
     pub fn new(capacity: usize) -> AudioSink {
-        AudioSink { ring: Mutex::new(RingBuffer::new(capacity)), rms: Mutex::new(0.0), peak: Mutex::new(0.0), frames: AtomicU64::new(0) }
+        AudioSink { ring: Mutex::new(RingBuffer::new(capacity)), rms: Mutex::new(0.0), peak: Mutex::new(0.0), frames: AtomicU64::new(0), last_error: Mutex::new(String::new()) }
     }
     pub fn push(&self, samples: &[f32]) {
         if samples.is_empty() { return; }
@@ -57,6 +58,8 @@ impl AudioSink {
     }
     pub fn rms(&self) -> f32 { *self.rms.lock().unwrap() }
     pub fn peak(&self) -> f32 { *self.peak.lock().unwrap() }
+    pub fn set_error(&self, e: String) { *self.last_error.lock().unwrap() = e; }
+    pub fn error_text(&self) -> String { self.last_error.lock().unwrap().clone() }
 }
 
 pub struct CaptureHandle {
@@ -201,12 +204,14 @@ pub fn start(source: &str, input_device: &str, sink: Arc<AudioSink>) -> Result<C
         let sink = sink.clone();
         let dev = input_device.to_string();
         let stop_c = stop.clone();
-        threads.push(std::thread::spawn(move || { if let Err(e) = capture_thread(1, &dev, sink, stop_c, false) { eprintln!("[audio] mic: {e}"); } }));
+        let sink_err = sink.clone();
+        threads.push(std::thread::spawn(move || { if let Err(e) = capture_thread(1, &dev, sink, stop_c, false) { sink_err.set_error(format!("mic: {e}")); } }));
     }
     if want_loop {
         let sink = sink.clone();
         let stop_c = stop.clone();
-        threads.push(std::thread::spawn(move || { if let Err(e) = capture_thread(0, "", sink, stop_c, true) { eprintln!("[audio] loopback: {e}"); } }));
+        let sink_err = sink.clone();
+        threads.push(std::thread::spawn(move || { if let Err(e) = capture_thread(0, "", sink, stop_c, true) { sink_err.set_error(format!("loopback: {e}")); } }));
     }
     if threads.is_empty() { return Err("Источник аудио не выбран".into()); }
     Ok(CaptureHandle { stop, threads })

@@ -1,5 +1,7 @@
 //! Менеджер моделей: каталог локальных STT/LLM, скачивание с прогрессом,
 //! докачкой (resume) и проверкой SHA-256, режим BYO.
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -50,6 +52,7 @@ pub fn download_file(url: &str, dest: &Path, progress: &mut dyn FnMut(DownloadPr
     let mut existing = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     // Используем curl.exe с -C - (resume) и -L (redirects).
     let mut cmd = std::process::Command::new("curl.exe");
+    #[cfg(windows)] { cmd.creation_flags(0x08000000); }
     cmd.arg("-L").arg("-sS").arg("--retry").arg("3").arg("-o").arg(&part);
     cmd.arg("--continue-at").arg("-");
     cmd.arg(url);

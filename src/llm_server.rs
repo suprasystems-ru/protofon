@@ -2,6 +2,8 @@
 //! (выгрузкой модели из видеопамяти) — по образцу механизма dsh-logosvoice.
 //! Процесс запускается лениво, сам уходит в сон по --sleep-idle-seconds;
 //! пробуждение — лёгким запросом.
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -113,6 +115,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
     }
     let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let mut cmd = Command::new(exe);
+    #[cfg(windows)] { cmd.creation_flags(0x08000000); }
     cmd.arg("--model").arg(model);
     cmd.arg("--host").arg("127.0.0.1");
     cmd.arg("--port").arg(port.to_string());
@@ -121,6 +124,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
     cmd.arg("--gpu-layers").arg(gpu_layers.to_string());
     cmd.arg("--no-warmup");
     cmd.arg("--jinja");
+    cmd.arg("--reasoning").arg("off");
     if idle_seconds > 0 { cmd.arg("--sleep-idle-seconds").arg(idle_seconds.to_string()); }
     cmd.current_dir(&dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

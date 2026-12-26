@@ -1,5 +1,7 @@
 //! Оркестрация: Phase Manager (Recording ↔ PostProcessing), Context & Commit Engine,
 //! VAD-нарезка с перекрытием, сессия транскрибации.
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use crate::audio::{AudioSink, RingBuffer, TARGET_RATE};
@@ -68,6 +70,7 @@ pub struct Session {
 /// в STT передаётся только ограниченный текстовый хвост tail_chars.
 #[derive(Default)]
 pub struct CommitState {
+    pub samples_processed: u64,
     pub tail: String,
     pub chunk_index: u64,
     pub last_flush_ms: u64,
@@ -135,7 +138,7 @@ impl Session {
             stt_engine: self.cfg.stt_engine.clone(),
             elapsed_ms: if phase == Phase::Recording { self.elapsed_ms() } else { *self.paused_elapsed_ms.lock().unwrap() },
             rms: self.sink.rms(),
-            error: self.last_error.lock().unwrap().clone(),
+            error: { let e = self.last_error.lock().unwrap().clone(); let ae = self.sink.error_text(); if !ae.is_empty() { ae } else { e } },
         }
     }
 }
@@ -153,8 +156,13 @@ pub fn process_ram_mb() -> f64 {
 
 /// Занятая VRAM (nvidia-smi -q --query-gpu) в МБ; 0 если GPU нет.
 pub fn vram_used_mb() -> f64 {
-    let out = std::process::Command::new("nvidia-smi").args(["--query-gpu=memory.used", "--format=csv,noheader,nounits"]).creation_flags(0x08000000).output();
-    match out {
+    static CACHE: Mutex<Option<(std::time::Instant, f64)>> = Mutex::new(None);
+    if let Ok(g) = CACHE.lock() { if let Some((t, v)) = *g { if t.elapsed().as_millis() < 2000 { return v; } } }
+    let mut cmd = std::process::Command::new("nvidia-smi");
+    cmd.args(["--query-gpu=memory.used", "--format=csv,noheader,nounits"]);
+    #[cfg(windows)] { cmd.creation_flags(0x08000000); }
+    let out = cmd.output();
+    let v = match out {
         Ok(o) if o.status.success() => {
             let s = String::from_utf8_lossy(&o.stdout);
             s.split(|c: char| c == '\n' || c == ',')
@@ -162,7 +170,9 @@ pub fn vram_used_mb() -> f64 {
                 .fold(0.0, f64::max)
         }
         _ => 0.0,
-    }
+    };
+    if let Ok(mut g) = CACHE.lock() { *g = Some((std::time::Instant::now(), v)); }
+    v
 }
 
 /// Persistent transcription archive helpers. Files are written atomically and
@@ -199,7 +209,7 @@ pub fn list_archives(root: &std::path::Path) -> Result<Vec<(String, u64)>, Strin
         let entry = entry.map_err(|e| e.to_string())?;
         let meta = entry.metadata().map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if meta.is_file() && name.ends_with(".txt") { items.push((name, meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0))); }
+        if meta.is_file() && name.ends_with(".txt") && !name.contains(".refined.") && !name.contains(".protocol.") { items.push((name, meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0))); }
     }
     items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     Ok(items)
@@ -210,6 +220,19 @@ pub fn read_archive(root: &std::path::Path, name: &str) -> Result<String, String
     std::fs::read_to_string(archive_dir(root).join(name)).map_err(|e| e.to_string())
 }
 
+fn processed_path(root: &std::path::Path, name: &str, kind: &str) -> Result<std::path::PathBuf, String> {
+    let name = archive_name(name)?;
+    let base = name.strip_suffix(".txt").unwrap_or(name);
+    Ok(archive_dir(root).join(format!("{base}.{kind}.txt")))
+}
+pub fn save_archive_processed(root: &std::path::Path, name: &str, kind: &str, text: &str) -> Result<(), String> {
+    let path = processed_path(root, name, kind)?;
+    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    std::fs::write(&path, text.as_bytes()).map_err(|e| e.to_string())
+}
+pub fn read_archive_processed(root: &std::path::Path, name: &str, kind: &str) -> Option<String> {
+    processed_path(root, name, kind).ok().and_then(|p| std::fs::read_to_string(p).ok())
+}
 /// VAD: разбивает поток 16 кГц на речевые куски; возвращает true, если в окне есть речь.
 pub fn is_speech(samples: &[f32], threshold: f32) -> bool {
     if samples.is_empty() { return false; }
@@ -257,6 +280,7 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     if !session.stt_loaded.load(Ordering::Relaxed) { return Err("Сначала нажмите «Загрузить STT»".into()); }
     let mut phase = session.phase.lock().unwrap();
     if *phase == Phase::Recording { return Ok(()); }
+    if *phase == Phase::Paused { session.sink.ring.lock().unwrap().clear(); session.commit.lock().unwrap().samples_processed = 0; }
     // Загружаем только STT.
     let mut stt_guard = session.stt.lock().unwrap();
     if stt_guard.is_none() { *stt_guard = Some(crate::stt::create(&session.cfg, &session.model_dir)); }
@@ -266,6 +290,7 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     *session.started_at.lock().unwrap() = Some(std::time::Instant::now());
     session.stop_worker.store(false, Ordering::Relaxed);
     *session.last_error.lock().unwrap() = String::new();
+    *session.sink.last_error.lock().unwrap() = String::new();
     *phase = Phase::Recording;
     let s = session.clone();
     std::thread::spawn(move || worker_loop(s));
@@ -283,14 +308,16 @@ pub fn pause_recording(session: &Arc<Session>) {
         for t in h.threads { let _ = t.join(); }
     }
     session.stop_worker.store(true, Ordering::Relaxed);
+    session.sink.ring.lock().unwrap().clear();
+    session.commit.lock().unwrap().samples_processed = 0;
     *phase = Phase::Paused;
 }
 
 pub fn stop_recording(session: &Arc<Session>) {
-    let mut phase = session.phase.lock().unwrap();
-    if *phase == Phase::Recording {
-        if let Some(t) = session.started_at.lock().unwrap().take() {
-            *session.paused_elapsed_ms.lock().unwrap() += t.elapsed().as_millis() as u64;
+    {
+        let mut phase = session.phase.lock().unwrap();
+        if *phase == Phase::Recording {
+            if let Some(t) = session.started_at.lock().unwrap().take() { *session.paused_elapsed_ms.lock().unwrap() += t.elapsed().as_millis() as u64; }
         }
     }
     if let Some(h) = session.capture.lock().unwrap().take() {
@@ -298,12 +325,26 @@ pub fn stop_recording(session: &Arc<Session>) {
         for t in h.threads { let _ = t.join(); }
     }
     session.stop_worker.store(true, Ordering::Relaxed);
-    // Финализируем незавершённый буфер.
+    // Дожидаемся завершения текущего чанка STT.
+    for _ in 0..100 { if !session.busy.load(Ordering::SeqCst) { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+    // Финальный фрагмент: транскрибируем остаток, не попавший в chunk_ms.
+    let total = session.sink.ring.lock().unwrap().total();
+    let processed = session.commit.lock().unwrap().samples_processed;
+    if total > processed {
+        let snapshot = session.sink.ring.lock().unwrap().snapshot();
+        let rem = (total - processed) as usize;
+        let take = rem.min(snapshot.len());
+        if take > TARGET_RATE as usize / 2 {
+            let chunk = &snapshot[snapshot.len() - take..];
+            if is_speech(chunk, session.cfg.vad_threshold) {
+                process_chunk(session, chunk, processed, total, 0);
+            }
+        }
+    }
     flush_pending(session, true);
-    // Освобождаем STT (последовательный жизненный цикл моделей).
-    *phase = Phase::Idle;
-    // Сбрасываем буфер.
+    *session.phase.lock().unwrap() = Phase::Idle;
     session.sink.ring.lock().unwrap().clear();
+    session.commit.lock().unwrap().samples_processed = 0;
 }
 
 pub fn clear_session(session: &Arc<Session>) {
@@ -329,10 +370,12 @@ fn worker_loop(session: Arc<Session>) {
         let take = chunk_samples.min(ring_len);
         let chunk = &snapshot[ring_len - take..];
         if !is_speech(chunk, session.cfg.vad_threshold) {
+            session.commit.lock().unwrap().samples_processed = total;
             consumed = total;
             continue;
         }
         process_chunk(&session, chunk, consumed, total, overlap_samples);
+        session.commit.lock().unwrap().samples_processed = total;
         consumed = total;
     }
 }
@@ -375,6 +418,7 @@ fn flush_pending(session: &Arc<Session>, _final_chunk: bool) {
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[test]
     fn recording_requires_loaded_stt_contract_message() {
         assert_eq!("Сначала нажмите «Загрузить STT»", "Сначала нажмите «Загрузить STT»");
@@ -395,5 +439,38 @@ mod tests {
         assert_eq!(read_archive(&root, &name).unwrap(), "hello archive");
         assert_eq!(list_archives(&root).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    #[ignore]
+    fn recording_pipeline_transcribes_test_wav() {
+        let wav = std::path::PathBuf::from("D:\\AI\\PROTOFON\\tmp\\test_russian.wav");
+        if !wav.exists() { eprintln!("skip: no test wav"); return; }
+        let raw = std::fs::read(&wav).unwrap();
+        let mut off = 12usize; let mut rate = 16000u32; let mut data_off = 0usize; let mut data_len = 0usize;
+        while off + 8 <= raw.len() {
+            let id = &raw[off..off + 4];
+            let sz = u32::from_le_bytes([raw[off+4], raw[off+5], raw[off+6], raw[off+7]]) as usize;
+            if id == b"fmt " && off + 14 <= raw.len() { rate = u16::from_le_bytes([raw[off+12], raw[off+13]]) as u32; }
+            if id == b"data" { data_off = off + 8; data_len = sz.min(raw.len() - data_off); break; }
+            off += 8 + sz + (sz % 2);
+        }
+        let samples: Vec<f32> = raw[data_off..data_off + data_len].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let res = crate::audio::Resampler::new(rate).process(&samples);
+        let root = std::path::PathBuf::from("D:\\AI\\PROTOFON");
+        let cfg = Config::load(&root.join("config.toml"));
+        let model_dir = std::path::PathBuf::from(&cfg.models_dir);
+        let s = Session::new(cfg.clone(), Glossary { terms: vec![] }, root.clone(), model_dir);
+        *s.stt.lock().unwrap() = Some(crate::stt::create(&cfg, &s.model_dir));
+        let take = res.len().min(16000 * 8);
+        let chunk = &res[..take];
+        assert!(is_speech(chunk, cfg.vad_threshold), "vad did not detect speech");
+        process_chunk(&s, chunk, 0, take as u64, 0);
+        let segs = s.segments.lock().unwrap().clone();
+        eprintln!("SEGMENTS={} ERR={}", segs.len(), s.state().error);
+        assert!(!segs.is_empty(), "no segments: {}", s.state().error);
+        eprintln!("SEG1: {}", segs[0].raw);
+        let text = crate::postprocess::full_transcript(&s, "raw");
+        let low = text.to_lowercase();
+        assert!(low.contains("протофон") || low.contains("проверка"), "unexpected transcript: {text}");
     }
 }

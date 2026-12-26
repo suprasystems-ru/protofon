@@ -10,6 +10,7 @@ pub struct Ctx {
     pub cfg: std::sync::Mutex<Config>,
     pub model_dir: std::sync::Mutex<std::path::PathBuf>,
     pub app_root: std::path::PathBuf,
+    pub active_archive: std::sync::Mutex<String>,
 }
 
 impl Ctx {
@@ -25,17 +26,17 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "state" => { let s = ctx.session(); let mut st = serde_json::to_value(s.state()).unwrap_or(serde_json::Value::Null); if let Ok(v) = serde_json::to_value(crate::postprocess::llm_server_status(&s)) { st["llm_server"] = v; } st },
         "dirs" => dirs(ctx),
         "devices" => devices(),
-        "stt_load" => { let s = ctx.session(); if s.stt_loading.swap(true, std::sync::atomic::Ordering::SeqCst) { return err("STT уже загружается"); } s.stt_progress.store(10, std::sync::atomic::Ordering::SeqCst); let model = crate::stt::resolve_model_dir(&s.cfg.stt_engine, &s.cfg.stt_model_path, &s.model_dir); if s.cfg.stt_engine != "cloud" && model.is_none() { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err("Модель STT не найдена. Укажите путь к модели в настройках."); } s.stt_progress.store(60, std::sync::atomic::Ordering::SeqCst); *s.stt.lock().unwrap() = Some(crate::stt::create(&s.cfg, &s.model_dir)); s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst); s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(100, std::sync::atomic::Ordering::SeqCst); ok("STT загружена") },
+        "stt_load" => { let s = ctx.session(); if s.stt_loading.swap(true, std::sync::atomic::Ordering::SeqCst) { return err("STT уже загружается"); } s.stt_progress.store(10, std::sync::atomic::Ordering::SeqCst); if s.cfg.stt_engine != "cloud" { if let Err(e) = crate::stt::validate_local(&s.cfg, &s.model_dir) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&e); } } s.stt_progress.store(60, std::sync::atomic::Ordering::SeqCst); *s.stt.lock().unwrap() = Some(crate::stt::create(&s.cfg, &s.model_dir)); s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst); s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(100, std::sync::atomic::Ordering::SeqCst); ok("STT загружена") },
         "stt_reset" => { let s = ctx.session(); engine::stop_recording(&s); *s.stt.lock().unwrap() = None; s.stt_loaded.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); ok("STT выгружена из памяти") },
         "llm_load" => { let s = ctx.session(); match crate::postprocess::warm_llm(&s) { Ok(_) => ok("LLM загружена"), Err(e) => err(&e) } },
         "llm_reset" => { match crate::llm_server::stop() { Ok(_) => ok("LLM выгружена из памяти"), Err(e) => err(&e) } },
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
         "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
-        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); match engine::save_archive(&ctx.app_root, &text) { Ok(path) => json!({"ok":true,"message":"Запись остановлена и сохранена в разделе «Сохранённые транскрибации»","name":path.file_name().and_then(|n| n.to_str()).unwrap_or("")}), Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } },
+        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { match engine::save_archive(&ctx.app_root, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
         "archives_list" => match engine::list_archives(&ctx.app_root) { Ok(items) => json!({"ok":true,"items":items.into_iter().map(|(name,modified)| json!({"name":name,"modified":modified})).collect::<Vec<_>>()}), Err(e) => err(&e) },
-        "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text}),Err(e)=>err(&e)} },
-        "clear" => { engine::clear_session(&ctx.session()); ok("Очищено") }
+        "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text,"refined":engine::read_archive_processed(&ctx.app_root,&name,"refined").unwrap_or_default(),"protocol":engine::read_archive_processed(&ctx.app_root,&name,"protocol").unwrap_or_default()}),Err(e)=>err(&e)} },
+        "clear" => { engine::clear_session(&ctx.session()); *ctx.active_archive.lock().unwrap()=String::new(); ok("Очищено") }
         "save_config" => save_config(ctx, &args),
         "glossary_list" => json!({ "ok": true, "terms": ctx.session().glossary_snapshot().terms }),
         "glossary_add" => { let s = ctx.session(); let t = str_arg(&args, "term").trim().to_string(); let mut g = s.glossary_snapshot(); if !t.is_empty() && !g.terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) { g.terms.push(t); if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; } ok("добавлено") },
@@ -140,6 +141,11 @@ fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Sess
     let model_dir = ctx.model_dir.lock().unwrap().clone();
     let s = Session::new(cfg.clone(), old.glossary_snapshot(), ctx.app_root.clone(), model_dir);
     *s.segments.lock().unwrap() = old.segments.lock().unwrap().clone();
+    let same_stt = old.cfg.stt_engine == cfg.stt_engine && old.cfg.stt_model_path == cfg.stt_model_path && old.cfg.models_dir == cfg.models_dir;
+    if same_stt && old.stt_loaded.load(std::sync::atomic::Ordering::SeqCst) {
+        s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        s.stt_progress.store(old.stt_progress.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+    }
     s
 }
 
@@ -148,14 +154,22 @@ fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let pre = ctx.session(); if pre.cfg.llm_engine != "cloud" { let status = crate::postprocess::llm_server_status(&pre); if status.state == "stopped" { return err("Сначала нажмите «Загрузить LLM»"); } }
     let view = args.get("view").and_then(|x| x.as_str()).unwrap_or("raw").to_string();
     let selection = args.get("selection").and_then(|x| x.as_str()).map(|s| s.to_string());
+    let archive = str_arg(args, "archive");
     let s = ctx.session();
-    let transcript = if let Some(sel) = selection { sel } else { crate::postprocess::full_transcript(&s, &view) };
+    let transcript = if !archive.trim().is_empty() { match crate::engine::read_archive(&ctx.app_root, &archive) { Ok(t) => t, Err(e) => return err(&e) } }
+        else if let Some(sel) = selection { sel } else { crate::postprocess::full_transcript(&s, &view) };
     if transcript.trim().is_empty() { return err("Нет текста для обработки"); }
     match crate::postprocess::run(&s, &id, None, &transcript) {
-        Ok(out) => json!({ "ok": true, "text": out.text, "prompt_id": out.prompt_id }),
+        Ok(out) => {
+            let kind = if id == "protocol" { "protocol" } else { "refined" };
+            let target = if !archive.trim().is_empty() { archive.clone() } else { ctx.active_archive.lock().unwrap().clone() };
+            if !target.is_empty() { let _ = crate::engine::save_archive_processed(&ctx.app_root, &target, kind, &out.text); }
+            json!({ "ok": true, "text": out.text, "prompt_id": out.prompt_id, "kind": kind })
+        },
         Err(e) => err(&e),
     }
 }
+
 
 fn export(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let view = args.get("view").and_then(|x| x.as_str()).unwrap_or("raw").to_string();
@@ -201,7 +215,8 @@ fn set_model_dir(ctx: &Arc<Ctx>, args: &Value) -> Value {
     if std::fs::write(path.join(".write_check"), b"x").is_err() { return err("Нет прав на запись в папку моделей"); }
     let _ = std::fs::remove_file(path.join(".write_check"));
     *ctx.model_dir.lock().unwrap() = path.clone();
-    let mut cfg = ctx.cfg.lock().unwrap().clone(); cfg.models_dir = p; let _ = cfg.save(&ctx.app_root.join("config.toml")); *ctx.cfg.lock().unwrap() = cfg;
+    let mut cfg = ctx.cfg.lock().unwrap().clone(); cfg.models_dir = p; let _ = cfg.save(&ctx.app_root.join("config.toml")); *ctx.cfg.lock().unwrap() = cfg.clone();
+    let old = ctx.session(); *ctx.session.lock().unwrap() = rebuild_session(ctx, &cfg, &old);
     ok("Папка моделей изменена")
 }
 
@@ -212,7 +227,8 @@ fn set_stt_model(ctx: &Arc<Ctx>, args: &Value) -> Value {
     if !engine.is_empty() { cfg.stt_engine = engine; }
     cfg.stt_model_path = path.clone();
     if let Err(e) = cfg.save(&ctx.app_root.join("config.toml")) { return err(&format!("Не удалось сохранить настройки: {e}")); }
-    *ctx.cfg.lock().unwrap() = cfg;
+    *ctx.cfg.lock().unwrap() = cfg.clone();
+    let old = ctx.session(); *ctx.session.lock().unwrap() = rebuild_session(ctx, &cfg, &old);
     ok(&format!("Модель STT подключена: {path}"))
 }
 
@@ -221,6 +237,7 @@ fn set_llm_model(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let mut cfg = ctx.cfg.lock().unwrap().clone();
     cfg.llm_model_path = path.clone();
     if let Err(e) = cfg.save(&ctx.app_root.join("config.toml")) { return err(&format!("Не удалось сохранить настройки: {e}")); }
-    *ctx.cfg.lock().unwrap() = cfg;
+    *ctx.cfg.lock().unwrap() = cfg.clone();
+    let old = ctx.session(); *ctx.session.lock().unwrap() = rebuild_session(ctx, &cfg, &old);
     ok(&format!("Модель LLM подключена: {path}"))
 }
