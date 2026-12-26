@@ -153,7 +153,7 @@ pub fn process_ram_mb() -> f64 {
 
 /// Занятая VRAM (nvidia-smi -q --query-gpu) в МБ; 0 если GPU нет.
 pub fn vram_used_mb() -> f64 {
-    let out = std::process::Command::new("nvidia-smi").args(["--query-gpu=memory.used", "--format=csv,noheader,nounits"]).output();
+    let out = std::process::Command::new("nvidia-smi").args(["--query-gpu=memory.used", "--format=csv,noheader,nounits"]).creation_flags(0x08000000).output();
     match out {
         Ok(o) if o.status.success() => {
             let s = String::from_utf8_lossy(&o.stdout);
