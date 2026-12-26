@@ -148,7 +148,7 @@
       <div class="split" style="flex:1;min-height:0;">
         <div class="panel scroll" style="width:290px;flex:0 0 290px;"><h3>Список</h3><div id="archivesList"></div></div>
         <div class="col">
-          <div class="panel"><div class="toolbar"><b id="archiveTitle" class="grow">Транскрибация не выбрана</b><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><button class="ghost small" id="btnArchiveRefine">✦ Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol">📋 Составить протокол встречи</button><button class="ghost small" id="btnArchiveExport">↓ Выгрузить</button></div></div>
+          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine">✦ Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol">📋 Составить протокол встречи</button><button class="ghost small" id="btnArchiveExport">↓ Выгрузить</button></div></div>
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
       </div>
@@ -167,7 +167,7 @@
         </div>
         <div class="panel col" style="min-height:0;">
           <h3 id="promptEditorTitle">Редактор шаблона</h3>
-          <label class="f"><span>Название</span><input type="text" id="promptName" /></label>
+          <label class="f" style="flex:0 0 auto;"><span>Название</span><input type="text" id="promptName" /></label>
           <textarea id="promptBody" class="scroll" style="flex:1;min-height:220px;" placeholder="Текст шаблона"></textarea>
           <div class="row"><button class="primary small" id="btnSavePrompt">💾 Сохранить</button><button class="danger small" id="btnDeletePrompt">Удалить</button><button class="ghost small" id="btnResetPrompt">↺ Вернуть по умолчанию</button><span class="hint">Встроенные шаблоны можно редактировать и сбрасывать, удалять их нельзя.</span></div>
         </div>
