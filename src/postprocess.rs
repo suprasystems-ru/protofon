@@ -28,6 +28,9 @@ pub fn prewarm_llm(session: &Arc<Session>) {
 }
 
 pub fn warm_llm(session: &Arc<Session>) -> Result<crate::llm_server::LlmServerStatus, String> {
+    if session.cfg.llm_engine == "cloud" {
+        return Ok(crate::llm_server::LlmServerStatus { state: "cloud".into(), port: session.cfg.llm_server_port, model: session.cfg.llm_cloud_model.clone(), detail: "облачная LLM: загрузка не требуется".into(), progress: 100 });
+    }
     let exe = crate::llm::resolve_server_exe(&session.cfg);
     let model = crate::llm::llm_model_path(&session.cfg, &session.model_dir)?;
     crate::llm_server::warm(&exe, &model, session.cfg.llm_server_port, session.cfg.llm_gpu_layers, session.cfg.llm_idle_seconds)
@@ -36,8 +39,11 @@ pub fn warm_llm(session: &Arc<Session>) -> Result<crate::llm_server::LlmServerSt
 /// Статус сервера LLM для интерфейса.
 pub fn llm_server_status(session: &Arc<Session>) -> crate::llm_server::LlmServerStatus {
     let model = crate::llm::llm_model_path(&session.cfg, &session.model_dir).unwrap_or_default();
+    if session.cfg.llm_engine == "cloud" {
+        return crate::llm_server::LlmServerStatus { state: "cloud".into(), port: session.cfg.llm_server_port, model: session.cfg.llm_cloud_model.clone(), detail: "облачная LLM: загрузка не требуется".into(), progress: 100 };
+    }
     crate::llm_server::status(session.cfg.llm_server_port, &model).unwrap_or(crate::llm_server::LlmServerStatus {
-        state: "stopped".into(), port: session.cfg.llm_server_port, model: model.display().to_string(), detail: "сервер не запущен".into(),
+        state: "stopped".into(), port: session.cfg.llm_server_port, model: model.display().to_string(), detail: "сервер не запущен".into(), progress: 0,
     })
 }
 

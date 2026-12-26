@@ -126,41 +126,62 @@ fn run_job(ctx: &Arc<crate::ipc::Ctx>, id: u64) -> Result<(), String> {
     }
     let samples = crate::stt::read_wav_samples(&wav)?;
     if samples.is_empty() { return Err("В файле нет аудио".into()); }
-    let chunk = ((cfg.chunk_ms.max(2000) as usize / 1000) * 16000).max(16000);
     let mut engine = crate::stt::create(&cfg, &model_dir);
     let mut raw_lines: Vec<String> = Vec::new();
     let mut refined_lines: Vec<String> = Vec::new();
     let mut srt = String::new();
     let mut tail = String::new();
-    let book = session.speaker_book_snapshot();
-    let total = samples.len();
-    let mut pos = 0usize;
+    let book = crate::speakers::SpeakerBook::with_default_slots();
+    let duration_ms = samples.len() as u64 * 1000 / 16000;
+    let max_chunk = cfg.chunk_ms.max(4000) as u64;
+    let chunks = match crate::diarize::Diarizer::from_config(&cfg, &model_dir) {
+        Some(d) => {
+            ctx.batch.lock().unwrap().set(id, "running", 4, "Разметка спикеров…");
+            match d.diarize(&wav) {
+                Ok(ds) => crate::diarize::speaker_chunks(&ds, max_chunk),
+                Err(e) => {
+                    ctx.batch.lock().unwrap().set(id, "running", 5, &format!("Диаризация недоступна: {e}; один спикер"));
+                    let mut v = Vec::new();
+                    let mut p = 0u64;
+                    while p < duration_ms { let e = (p + max_chunk).min(duration_ms); v.push(crate::diarize::DiarSegment { start_ms: p, end_ms: e, speaker: 1 }); p = e; }
+                    v
+                }
+            }
+        }
+        None => {
+            let mut v = Vec::new();
+            let mut p = 0u64;
+            while p < duration_ms { let e = (p + max_chunk).min(duration_ms); v.push(crate::diarize::DiarSegment { start_ms: p, end_ms: e, speaker: 1 }); p = e; }
+            v
+        }
+    };
     let mut i = 0usize;
     let mut srt_idx = 1usize;
-    while pos < total {
+    for ds in chunks {
         if ctx.batch.lock().unwrap().cancel { return Err("Отменено".into()); }
-        let end = (pos + chunk).min(total);
-        let part = &samples[pos..end];
-        let start_ms = pos as u64 * 1000 / 16000;
-        let end_ms = end as u64 * 1000 / 16000;
+        if ds.end_ms <= ds.start_ms + 150 { continue; }
+        let s0 = (ds.start_ms as usize * 16000 / 1000).min(samples.len());
+        let s1 = (ds.end_ms as usize * 16000 / 1000).min(samples.len());
+        if s1 <= s0 { continue; }
         let part_wav = work.join(format!("chunk_{i}.wav"));
-        crate::util::write_wav(&part_wav, part, 16000).map_err(|e| e.to_string())?;
+        crate::util::write_wav(&part_wav, &samples[s0..s1], 16000).map_err(|e| e.to_string())?;
         let req = crate::stt::SttRequest { audio_path: part_wav.clone(), tail: tail.clone(), hotwords: session.term_strings(), language: "ru".into() };
         let res = engine.transcribe(&req)?;
         let _ = std::fs::remove_file(&part_wav);
         let raw = res.text.trim().to_string();
         if !raw.is_empty() {
             let n = session.normalize_text(&raw);
-            let speaker = book.display("SPEAKER_01");
-            raw_lines.push(format!("[{}] {}: {}", hms(start_ms), speaker, raw));
-            refined_lines.push(format!("[{}] {}: {}", hms(start_ms), speaker, n.text));
-            srt.push_str(&format!("{}\n{} --> {}\n{}: {}\n\n", srt_idx, srt_time(start_ms), srt_time(end_ms), speaker, n.text.trim()));
+            let sid = crate::diarize::speaker_id(ds.speaker);
+            let speaker = book.display(&sid);
+            raw_lines.push(format!("[{}] {}: {}", hms(ds.start_ms), speaker, raw));
+            refined_lines.push(format!("[{}] {}: {}", hms(ds.start_ms), speaker, n.text));
+            srt.push_str(&format!("{}\n{} --> {}\n{}: {}\n\n", srt_idx, srt_time(ds.start_ms), srt_time(ds.end_ms), speaker, n.text.trim()));
             srt_idx += 1;
             tail = crate::engine::take_tail(&format!("{} {}", tail, raw), cfg.tail_chars);
         }
-        pos = end; i += 1;
-        let pct = (pos * 100 / total).min(99) as u8;
-        ctx.batch.lock().unwrap().set(id, "running", pct, &format!("Распознано {} из {} сек", start_ms / 1000, total / 16000));
+        i += 1;
+        let pct = ((ds.end_ms * 100 / duration_ms.max(1)).min(99)) as u8;
+        ctx.batch.lock().unwrap().set(id, "running", pct, &format!("Распознано {} из {} сек", ds.end_ms / 1000, duration_ms / 1000));
     }
     if raw_lines.is_empty() { return Err("Речь не распознана".into()); }
     let raw_text = raw_lines.join("\n");

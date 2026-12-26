@@ -64,7 +64,7 @@ def main() -> int:
     s2 = post(a.url, "state")
     report["state_recording_end"] = {k: s2.get(k) for k in ("phase", "buffer_ms", "rms", "elapsed_ms", "error")}
     time.sleep(2.0)
-    stop = post(a.url, "stop", {"name": "uat-v2-live"})
+    stop = post(a.url, "stop", {"name": "uat-v2-live"}, timeout=240)
     report["stop"] = stop
     time.sleep(1.0)
     state = post(a.url, "state")

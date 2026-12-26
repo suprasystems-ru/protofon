@@ -1,0 +1,111 @@
+{
+  "url": "http://127.0.0.1:59789/",
+  "audio": "assets/uat/two_speakers_22s.wav",
+  "app_root": "D:\\AI\\PROTOFON",
+  "stt_model_path": "D:\\AI\\Локальные модели\\gigaam-v4",
+  "save_config": {
+    "message": "Настройки сохранены",
+    "ok": true
+  },
+  "stt_load": {
+    "message": "STT загружена",
+    "ok": true
+  },
+  "start": {
+    "message": "Запись начата",
+    "ok": true
+  },
+  "state_recording_start": {
+    "phase": "recording",
+    "buffer_ms": 970,
+    "rms": 0.008854472078382969,
+    "elapsed_ms": 1084,
+    "error": ""
+  },
+  "state_recording_end": {
+    "phase": "recording",
+    "buffer_ms": 24180,
+    "rms": 0.0028663291595876217,
+    "elapsed_ms": 24297,
+    "error": ""
+  },
+  "stop": {
+    "message": "Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»",
+    "name": "uat-v2-live-1.txt",
+    "ok": true
+  },
+  "phase": "idle",
+  "segments": [
+    {
+      "start_ms": 31,
+      "raw": "Факультета гриффинга.",
+      "refined": "Факультета гриффинга.",
+      "replacements": []
+    },
+    {
+      "start_ms": 2410,
+      "raw": "Перед праздничным банкетом вам предстоит пройти церемонию распределения и",
+      "refined": "Перед праздничным банкетом вам предстоит пройти церемонию распределения и",
+      "replacements": []
+    },
+    {
+      "start_ms": 5566,
+      "raw": "Да.",
+      "refined": "Да.",
+      "replacements": []
+    },
+    {
+      "start_ms": 8401,
+      "raw": "Я надеюсь.",
+      "refined": "Я надеюсь.",
+      "replacements": []
+    },
+    {
+      "start_ms": 8468,
+      "raw": "Да.",
+      "refined": "Да.",
+      "replacements": []
+    },
+    {
+      "start_ms": 9170,
+      "raw": "Mm-hmm.",
+      "refined": "Mm-hmm.",
+      "replacements": []
+    },
+    {
+      "start_ms": 9170,
+      "raw": "Mm-hmm.",
+      "refined": "Mm-hmm.",
+      "replacements": []
+    },
+    {
+      "start_ms": 10460,
+      "raw": "Что где бы вы не оказались, вы не свой факультет.",
+      "refined": "Что где бы вы не оказались, вы не свой факультет.",
+      "replacements": []
+    },
+    {
+      "start_ms": 16028,
+      "raw": "Мой дорогой монах, мы уже не раз",
+      "refined": "Мой дорогой монах, мы уже не раз",
+      "replacements": []
+    },
+    {
+      "start_ms": 24635,
+      "raw": "Пожалуйста, плывите куда.",
+      "refined": "Пожалуйста, плывите куда.",
+      "replacements": []
+    }
+  ],
+  "raw_text": "Факультета гриффинга.\nПеред праздничным банкетом вам предстоит пройти церемонию распределения и\nДа.\nЯ надеюсь.\nДа.\nMm-hmm.\nMm-hmm.\nЧто где бы вы не оказались, вы не свой факультет.\nМой дорогой монах, мы уже не раз\nПожалуйста, плывите куда.",
+  "refined_text": "Факультета гриффинга.\nПеред праздничным банкетом вам предстоит пройти церемонию распределения и\nДа.\nЯ надеюсь.\nДа.\nMm-hmm.\nMm-hmm.\nЧто где бы вы не оказались, вы не свой факультет.\nМой дорогой монах, мы уже не раз\nПожалуйста, плывите куда.",
+  "expected_in_refined": {
+    "Битрикс24": false,
+    "PROTOFON": false,
+    "GigaAM v4": false,
+    "1С": false
+  },
+  "raw_has_b3x": false,
+  "replacement_count": 0,
+  "ok": false
+}

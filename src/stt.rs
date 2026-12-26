@@ -36,6 +36,7 @@ pub struct SherpaEngine {
     pub model_dir: PathBuf,
     pub exe: PathBuf,
     pub threads: u32,
+    pub provider: String,
 }
 
 fn find_server_exe(base: &Path) -> Option<PathBuf> {
@@ -47,7 +48,8 @@ impl SherpaEngine {
         let base = PathBuf::from(&cfg.engines_dir);
         let exe = find_server_exe(&base)?;
         let model_dir = resolve_model_dir(&cfg.stt_engine, &cfg.stt_model_path, models_dir)?;
-        Some(SherpaEngine { engine: cfg.stt_engine.clone(), model_dir, exe, threads: default_threads() })
+        let provider = provider_for(cfg.stt_mode(), exe.parent().unwrap_or(Path::new(".")));
+        Some(SherpaEngine { engine: cfg.stt_engine.clone(), model_dir, exe, threads: default_threads(), provider })
     }
     /// Готовит ASCII-каталог с моделью и возвращает аргументы запуска сервера sherpa-onnx.
     fn prepare(&self) -> Result<(PathBuf, Vec<String>), String> {
@@ -123,7 +125,7 @@ fn free_port() -> Result<u16, String> {
 impl SherpaEngine {
     fn ensure_server(&self) -> Result<u16, String> {
         let (stage, args) = self.prepare()?;
-        let key = format!("{}|{}|{}", self.exe.display(), stage.display(), args.join(" "));
+        let key = format!("{}|{}|{}|{}", self.exe.display(), stage.display(), args.join(" "), self.provider);
         let mut guard = WS_SERVER.lock().map_err(|_| "Блокировка STT недоступна".to_string())?;
         if let Some(st) = guard.as_mut() {
             let alive = st.child.try_wait().ok().flatten().is_none();
@@ -140,7 +142,7 @@ impl SherpaEngine {
         cmd.arg(format!("--port={port}"));
         cmd.arg("--num-work-threads=1");
         cmd.arg(format!("--num-threads={}", self.threads));
-        cmd.arg("--provider=cpu");
+        cmd.arg(format!("--provider={}", self.provider));
         cmd.arg("--max-batch-size=1");
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| format!("Не удалось запустить STT сервер: {e}"))?;
@@ -189,7 +191,16 @@ pub fn cleanup_stale(cfg: &crate::config::Config) {
 }
 
 fn default_threads() -> u32 {
-    std::thread::available_parallelism().map(|n| (n.get() as u32).min(8)).unwrap_or(4)
+    std::thread::available_parallelism().map(|n| (n.get() as u32).min(16)).unwrap_or(4)
+}
+
+fn provider_for(mode: &str, exe_dir: &Path) -> String {
+    if mode == "gpu" || mode == "hybrid" {
+        let has_cuda = exe_dir.join("onnxruntime_providers_cuda.dll").is_file()
+            || exe_dir.join("onnxruntime_providers_tensorrt.dll").is_file();
+        if has_cuda { return "cuda".into(); }
+    }
+    "cpu".into()
 }
 
 pub fn resolve_model_dir(engine: &str, configured: &str, models_dir: &Path) -> Option<PathBuf> {
@@ -410,7 +421,7 @@ mod tests {
         let audio = std::path::PathBuf::from("D:\\AI\\PROTOFON\\tmp\\test_russian.wav");
         if !model.exists() || !audio.exists() { eprintln!("skip: missing model/audio"); return; }
         let exe = std::path::PathBuf::from("D:\\AI\\PROTOFON\\engines\\sherpa\\sherpa-onnx-offline-websocket-server.exe");
-        let eng = SherpaEngine { engine: "gigaam".into(), model_dir: model, exe, threads: 4 };
+        let eng = SherpaEngine { engine: "gigaam".into(), model_dir: model, exe, threads: 4, provider: "cpu".into() };
         let res = eng.transcribe(&SttRequest { audio_path: audio, tail: String::new(), hotwords: vec![], language: "ru".into() }).expect("transcribe");
         eprintln!("TRANSCRIPT: {}", res.text);
         stop_server();

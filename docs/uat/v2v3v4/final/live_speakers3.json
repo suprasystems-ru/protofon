@@ -1,0 +1,81 @@
+{
+  "url": "http://127.0.0.1:60435/",
+  "audio": "assets/uat/two_speakers_22s.wav",
+  "app_root": "D:\\AI\\PROTOFON",
+  "stt_model_path": "D:\\AI\\Локальные модели\\gigaam-v4",
+  "save_config": {
+    "message": "Настройки сохранены",
+    "ok": true
+  },
+  "stt_load": {
+    "message": "STT загружена",
+    "ok": true
+  },
+  "start": {
+    "message": "Запись начата",
+    "ok": true
+  },
+  "state_recording_start": {
+    "phase": "recording",
+    "buffer_ms": 960,
+    "rms": 0.002765287645161152,
+    "elapsed_ms": 1001,
+    "error": ""
+  },
+  "state_recording_end": {
+    "phase": "recording",
+    "buffer_ms": 24110,
+    "rms": 0.005693031940609217,
+    "elapsed_ms": 24232,
+    "error": ""
+  },
+  "stop": {
+    "message": "Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»",
+    "name": "uat-v2-live-2.txt",
+    "ok": true
+  },
+  "phase": "idle",
+  "segments": [
+    {
+      "start_ms": 4688,
+      "raw": "Молодец.",
+      "refined": "Молодец.",
+      "replacements": []
+    },
+    {
+      "start_ms": 9170,
+      "raw": "Уэнзли Рональд.",
+      "refined": "Уэнзли Рональд.",
+      "replacements": []
+    },
+    {
+      "start_ms": 18408,
+      "raw": "Гриффиндар.",
+      "refined": "Гриффиндар.",
+      "replacements": []
+    },
+    {
+      "start_ms": 20382,
+      "raw": "Да блин.",
+      "refined": "Да блин.",
+      "replacements": []
+    },
+    {
+      "start_ms": 22745,
+      "raw": "Шляпа должна была встать у ещё.",
+      "refined": "Шляпа должна была встать у ещё.",
+      "replacements": []
+    }
+  ],
+  "raw_text": "Молодец.\nУэнзли Рональд.\nГриффиндар.\nДа блин.\nШляпа должна была встать у ещё.",
+  "refined_text": "Молодец.\nУэнзли Рональд.\nГриффиндар.\nДа блин.\nШляпа должна была встать у ещё.",
+  "expected_in_refined": {
+    "Битрикс24": false,
+    "PROTOFON": false,
+    "GigaAM v4": false,
+    "1С": false
+  },
+  "raw_has_b3x": false,
+  "replacement_count": 0,
+  "ok": false
+}

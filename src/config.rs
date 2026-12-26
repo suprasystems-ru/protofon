@@ -9,6 +9,12 @@ pub struct Config {
     pub exports_dir: String,
     /// "gpu" | "cpu" | "hybrid"
     pub inference_mode: String,
+    /// Отдельный режим STT: gpu | cpu | hybrid (пусто = inference_mode).
+    #[serde(default)]
+    pub stt_inference_mode: String,
+    /// Отдельный режим LLM: gpu | cpu | hybrid (пусто = inference_mode).
+    #[serde(default)]
+    pub llm_inference_mode: String,
     /// Источник аудио: "mic" | "loopback" | "both"
     pub audio_source: String,
     /// Идентификатор устройства ввода (пустая строка = по умолчанию).
@@ -52,6 +58,24 @@ pub struct Config {
     pub llm_idle_seconds: u32,
     /// Размер контекста llama-server.
     pub llm_ctx_size: u32,
+    /// Диаризация спикеров в live/batch (внешние модели sherpa-onnx).
+    #[serde(default = "default_true")]
+    pub speaker_diarization: bool,
+    /// Путь к embedding-модели спикера (ONNX). Пусто = искать в models/speakers.
+    #[serde(default)]
+    pub speaker_embedding_model: String,
+    /// Путь к pyannote-сегментации (ONNX). Пусто = искать в models/speakers.
+    #[serde(default)]
+    pub speaker_segmentation_model: String,
+    /// Порог кластеризации: больше = меньше спикеров.
+    #[serde(default = "default_speaker_threshold")]
+    pub speaker_cluster_threshold: f32,
+    /// 0 = автоматически; >0 = ожидаемое число спикеров.
+    #[serde(default)]
+    pub speaker_max_speakers: usize,
+    /// Шаг окна pyannote (меньше = точнее и медленнее; 0.15 — быстрый компромисс).
+    #[serde(default = "default_speaker_window")]
+    pub speaker_window_shift_ratio: f32,
 }
 
 impl Default for Config {
@@ -61,6 +85,8 @@ impl Default for Config {
             models_dir: root.join("models").to_string_lossy().to_string(),
             exports_dir: root.join("exports").to_string_lossy().to_string(),
             inference_mode: "cpu".into(),
+            stt_inference_mode: "cpu".into(),
+            llm_inference_mode: "cpu".into(),
             audio_source: "mic".into(),
             input_device: String::new(),
             stt_engine: "gigaam".into(),
@@ -86,9 +112,19 @@ impl Default for Config {
             llm_server_port: 8898,
             llm_idle_seconds: 60,
             llm_ctx_size: 8192,
+            speaker_diarization: true,
+            speaker_embedding_model: String::new(),
+            speaker_segmentation_model: String::new(),
+            speaker_cluster_threshold: 0.75,
+            speaker_max_speakers: 0,
+            speaker_window_shift_ratio: 0.15,
         }
     }
 }
+
+fn default_true() -> bool { true }
+fn default_speaker_threshold() -> f32 { 0.75 }
+fn default_speaker_window() -> f32 { 0.15 }
 
 impl Config {
     pub fn load(path: &std::path::Path) -> Config {
@@ -103,4 +139,6 @@ impl Config {
     }
     pub fn models_dir_path(&self) -> PathBuf { PathBuf::from(&self.models_dir) }
     pub fn exports_dir_path(&self) -> PathBuf { PathBuf::from(&self.exports_dir) }
+    pub fn stt_mode(&self) -> &str { if self.stt_inference_mode.trim().is_empty() { &self.inference_mode } else { &self.stt_inference_mode } }
+    pub fn llm_mode(&self) -> &str { if self.llm_inference_mode.trim().is_empty() { &self.inference_mode } else { &self.llm_inference_mode } }
 }

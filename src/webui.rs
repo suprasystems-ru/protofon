@@ -1,4 +1,4 @@
-﻿//! Р›РѕРєР°Р»СЊРЅС‹Р№ HTTP-СЃРµСЂРІРµСЂ WebView-РёРЅС‚РµСЂС„РµР№СЃР°: СЂР°Р·РґР°С‘С‚ HTML Рё JSON API (POST /api).
+//! Р›РѕРєР°Р»СЊРЅС‹Р№ HTTP-СЃРµСЂРІРµСЂ WebView-РёРЅС‚РµСЂС„РµР№СЃР°: СЂР°Р·РґР°С‘С‚ HTML Рё JSON API (POST /api).
 //! РЎР»СѓС€Р°РµС‚ С‚РѕР»СЊРєРѕ 127.0.0.1 РЅР° СЃР»СѓС‡Р°Р№РЅРѕРј РїРѕСЂС‚Сѓ.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::ipc::Ctx;
 
 pub const INDEX_HTML: &str = include_str!("ui/index.html");
+pub const LOGO_PNG: &[u8] = include_bytes!("../docs--PROTOFON/PROTOFON LOGO.png");
 const _UI_REBUILD_MARKER: &str = "settings-ui-fixed";
 
 pub fn start(ctx: Arc<Ctx>) -> Result<u16, String> {
@@ -47,6 +48,7 @@ fn handle_conn(mut stream: TcpStream, ctx: &Arc<Ctx>) -> std::io::Result<()> {
     }
     match (method, path) {
         ("GET", "/") | ("GET", "/index.html") => respond(&mut stream, 200, "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        ("GET", "/logo.png") => respond(&mut stream, 200, "image/png", LOGO_PNG),
         ("GET", "/favicon.ico") => respond(&mut stream, 204, "text/plain", b""),
         ("POST", "/api") => {
             let req: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);

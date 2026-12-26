@@ -1,6 +1,9 @@
 //! Audio Ingestion: захват через WASAPI (микрофон и системный звук/loopback),
 //! ресемплинг в 16 кГц mono на лету и кольцевой буфер скользящего окна.
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{Seek, SeekFrom, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -39,11 +42,14 @@ pub struct AudioSink {
     pub peak: Mutex<f32>,
     pub frames: AtomicU64,
     pub last_error: Mutex<String>,
+    record: Mutex<Option<WavRecorder>>,
 }
+
+struct WavRecorder { file: File, data_bytes: u32 }
 
 impl AudioSink {
     pub fn new(capacity: usize) -> AudioSink {
-        AudioSink { ring: Mutex::new(RingBuffer::new(capacity)), rms: Mutex::new(0.0), peak: Mutex::new(0.0), frames: AtomicU64::new(0), last_error: Mutex::new(String::new()) }
+        AudioSink { ring: Mutex::new(RingBuffer::new(capacity)), rms: Mutex::new(0.0), peak: Mutex::new(0.0), frames: AtomicU64::new(0), last_error: Mutex::new(String::new()), record: Mutex::new(None) }
     }
     pub fn push(&self, samples: &[f32]) {
         if samples.is_empty() { return; }
@@ -55,11 +61,57 @@ impl AudioSink {
         *self.rms.lock().unwrap() = (sum / samples.len() as f64).sqrt() as f32;
         *self.peak.lock().unwrap() = pk;
         self.frames.fetch_add(samples.len() as u64, Ordering::Relaxed);
+        if let Ok(mut rec) = self.record.lock() {
+            if let Some(r) = rec.as_mut() {
+                let mut bytes = Vec::with_capacity(samples.len() * 2);
+                for &s in samples { bytes.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()); }
+                let _ = r.file.write_all(&bytes);
+                r.data_bytes = r.data_bytes.saturating_add(bytes.len() as u32);
+            }
+        }
     }
     pub fn rms(&self) -> f32 { *self.rms.lock().unwrap() }
     pub fn peak(&self) -> f32 { *self.peak.lock().unwrap() }
     pub fn set_error(&self, e: String) { *self.last_error.lock().unwrap() = e; }
     pub fn error_text(&self) -> String { self.last_error.lock().unwrap().clone() }
+
+    /// Пишет весь входящий поток в WAV (16 kHz mono PCM) для диаризации.
+    pub fn start_record(&self, path: &Path) -> Result<(), String> {
+        let _ = self.stop_record();
+        if let Some(p) = path.parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+        let mut file = File::create(path).map_err(|e| e.to_string())?;
+        write_wav_header(&mut file, 0)?;
+        *self.record.lock().unwrap() = Some(WavRecorder { file, data_bytes: 0 });
+        Ok(())
+    }
+
+    pub fn stop_record(&self) -> Result<(), String> {
+        let mut guard = self.record.lock().unwrap();
+        if let Some(mut r) = guard.take() {
+            let data = r.data_bytes;
+            r.file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+            write_wav_header(&mut r.file, data)?;
+            r.file.flush().ok();
+        }
+        Ok(())
+    }
+}
+
+fn write_wav_header(file: &mut File, data_bytes: u32) -> Result<(), String> {
+    let mut h = Vec::with_capacity(44);
+    h.extend_from_slice(b"RIFF");
+    h.extend_from_slice(&(36u32.saturating_add(data_bytes)).to_le_bytes());
+    h.extend_from_slice(b"WAVEfmt ");
+    h.extend_from_slice(&16u32.to_le_bytes());
+    h.extend_from_slice(&1u16.to_le_bytes());
+    h.extend_from_slice(&1u16.to_le_bytes());
+    h.extend_from_slice(&TARGET_RATE.to_le_bytes());
+    h.extend_from_slice(&(TARGET_RATE * 2).to_le_bytes());
+    h.extend_from_slice(&2u16.to_le_bytes());
+    h.extend_from_slice(&16u16.to_le_bytes());
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&data_bytes.to_le_bytes());
+    file.write_all(&h).map_err(|e| e.to_string())
 }
 
 pub struct CaptureHandle {

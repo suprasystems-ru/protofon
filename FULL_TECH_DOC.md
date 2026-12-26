@@ -1,4 +1,4 @@
-# PROTOFON — полная техническая документация (v2.0 + частично v3/v4)
+# PROTOFON — полная техническая документация (v2.0 / v3-v4, срез 2026-12-27)
 
 ## 1. Назначение
 PROTOFON — локальный десктоп-транскрибатор встреч с постобработкой и протоколированием через LLM.
@@ -30,15 +30,19 @@ PROTOFON — локальный десктоп-транскрибатор вст
 | `config` | `Config` (serde) ↔ `config.toml`; значения по умолчанию от `current_exe()` |
 | `glossary` | Словарь, импорт/экспорт, детерминированная пост-замена |
 | `prompts` | Шаблоны `.md`, переменные `{{transcript}}`, `{{glossary}}`, `{{date}}` |
-| `export` | Экспорт `.md` / `.txt` с метаданными |
-| `audio` | WASAPI capture (raw-dylib COM-виртуальные таблицы), `RingBuffer`, `AudioSink`, `Resampler` |
-| `stt` | `trait SttEngine`; `SherpaEngine` (GigaAM v4 / Whisper / Parakeet / Vosk через `sherpa-onnx-offline.exe`), `CloudSttEngine` (curl HTTP) |
-| `llm` | `trait LlmEngine`; `LlamaCppEngine` (`llama-cli.exe`), `OpenAiCompatEngine` (curl) |
+| `export` | Экспорт `.md` / `.txt` / `.srt` с метаданными |
+| `audio` | WASAPI capture (raw-dylib COM-виртуальные таблицы), `RingBuffer`, `AudioSink` (+ запись WAV для диаризации), `Resampler` |
+| `stt` | `trait SttEngine`; `SherpaEngine` (GigaAM v4 / Whisper / Parakeet / Vosk через `sherpa-onnx-offline-websocket-server.exe`), `CloudSttEngine` (curl HTTP); провайдер CPU/CUDA выбирается по режиму STT |
+| `llm` | `trait LlmEngine`; `LlamaCppEngine` (`llama-cli.exe`), `OpenAiCompatEngine` (curl, тело через stdin) |
+| `llm_server` | `llama-server.exe`: ленивый запуск, прогрев, сон, прогресс загрузки |
+| `diarize` | sherpa-onnx offline speaker diarization: staging моделей, парсинг сегментов, speaker-aware чанки, переразметка live и batch |
+| `speakers` | `SpeakerBook`, слоты, сайдкары архивов, переписывание имён |
+| `batch` | FIFO-очередь файлов, ffmpeg, STT, глоссарий, SRT |
 | `engine` | `Session`, Phase Manager, Context & Commit Engine, VAD, worker-цикл чанков |
-| `postprocess` | Переход в PostProcessing, сборка запроса по шаблону, выгрузка STT |
+| `postprocess` | Переход в PostProcessing, сборка запроса по шаблону, выгрузка STT, SRT |
 | `models` | Каталог моделей, скачивание (curl `--continue-at -`), SHA-256, BYO-сканирование |
 | `ipc` | JSON-команды от UI (`boot`, `state`, `start/stop/pause/resume`, `save_config`, `glossary_*`, `prompts_*`, `postprocess`, `export`, `models_*`, `devices`) |
-| `webui` | Локальный HTTP-сервер UI (127.0.0.1, случайный порт), поиск Edge/Chrome |
+| `webui` | Локальный HTTP-сервер UI (127.0.0.1, случайный порт), `/logo.png`, поиск Edge/Chrome |
 | `main` | Порядок запуска: AppRoot → sanitizer → config → webui → окно `--app` |
 
 ### 3.1. Запуск
@@ -54,6 +58,7 @@ PROTOFON — локальный десктоп-транскрибатор вст
 * `audio::start(source)` запускает потоки: `mic` (eCapture), `loopback` (eRender + `AUDCLNT_STREAMFLAGS_LOOPBACK`), `both`.
 * Формат запрашивается 16 кГц mono PCM16 с `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | SRC_DEFAULT_QUALITY`; WASAPI сам делает ресемплинг.
 * `RingBuffer::push_slice` — скользящее окно; счётчик `sink.frames`.
+* Во время записи `AudioSink` дополнительно пишет WAV `tmp/live_recording.wav` (16 кГц mono PCM16) для послематериальной диаризации; файл удаляется после `stop`.
 * `is_speech` — RMS-детектор по порогу `vad_threshold`.
 * `Resampler` (линейный) и `resample_to_16k` — вспомогательные для офлайн-пути.
 
@@ -65,7 +70,7 @@ PROTOFON — локальный десктоп-транскрибатор вст
 
 ### 3.4. STT
 `trait SttEngine { name, supports_hotwords, supports_dual_head, transcribe, unload }`.
-* `SherpaEngine`: `--tokens`, `--encoder/--decoder/--joiner` (трансдьюсер) или `--model` (CTC/Whisper), `--language=ru`, `--num-threads`, `--provider=cpu`.
+* `SherpaEngine`: `--tokens`, `--encoder/--decoder/--joiner` (трансдьюсер) или `--model` (CTC/Whisper), `--language=ru`, `--num-threads` (до 16), `--provider=cpu|cuda`. CUDA включается только если рядом с сервером есть `onnxruntime_providers_cuda.dll`/TensorRT; иначе автоматический CPU-fallback.
 * `CloudSttEngine`: `curl -F file=@wav -F model=... <url>`, ожидает JSON `{"text": ...}`.
 * Dual-head: `supports_dual_head() == true` для GigaAM (raw/refined).
 * `parse_sherpa_text` извлекает последнюю содержательную строку stdout.
@@ -73,7 +78,8 @@ PROTOFON — локальный десктоп-транскрибатор вст
 ### 3.5. LLM
 `trait LlmEngine { name, generate, unload }`.
 * `LlamaCppEngine`: `llama-cli -m <gguf> -ngl <N> -t <threads> -n <max_tokens> --temp 0.2 --no-display-prompt -e --simple-io -p <prompt>`.
-* `OpenAiCompatEngine`: `POST {base_url}/chat/completions` через `curl --data-binary @tmpfile`, парсинг `choices[0].message.content`.
+* `OpenAiCompatEngine`: `POST {base_url}/chat/completions` через `curl --data-binary @-` (тело через stdin, без временных файлов на C:), парсинг `choices[0].message.content`.
+* `llm_server` ведёт прогресс загрузки (`progress` 0..100) в `LlmServerStatus`; облачный провайдер отдаёт состояние `cloud` и не требует загрузки.
 * `clean_llama_output` отрезает служебные строки (`llama_*`, `ggml_*`).
 
 ### 3.6. Модели
@@ -84,8 +90,10 @@ PROTOFON — локальный десктоп-транскрибатор вст
 
 ### 3.7. UI (WebView, дизайн-система CONSUMO + «Эпоха»)
 * Файл `src/ui/index.html` встроен в бинарник (`include_str!`).
+* Логотип `docs--PROTOFON/PROTOFON LOGO.png` встроен (`include_bytes!`) и отдаётся как `/logo.png`; в шапке вместо буквы `P` — `<img class="mark">`.
 * Токены: `--bg-canvas #1d2021`, `--bg-crust #17191a`, `--bg-panel #282828`, `--bg-surface #32302f`, `--bg-elevated #3c3836`, `--border-subtle #3c3836`, `--border-strong #504945`, `--text-primary #ebdbb2`, `--accent-amber #fe8019`, `--accent-gold #fabd2f`, `--accent-danger #fb4934`, моно-шрифт `Cascadia Code`.
-* Экраны: Транскрибация (лента сегментов, RAW/REFINED, управление, источник аудио, чанк/перекрытие), Постобработка LLM, Словарь, Промпты, Модели, Настройки.
+* Экраны: Транскрибация (лента сегментов, RAW/REFINED, управление, источник аудио, чанк/перекрытие, слоты спикеров), Сохранённые транскрибации, Файлы/Очередь, Словарь, Промпты, Модели/Настройки.
+* Настройки: несохранённые изменения защищены модальным выбором «Сохранить / Уйти без сохранения / Отмена» при переходе на другой экран; раздельные режимы STT и LLM; панель LLM-режима блокируется при облачном провайдере; слоты шаблонов имеют бейдж в нижней части; у порога глоссария есть «?» и текст-подсказка.
 * Связь с ядром: `fetch('/api', {method:'POST', body:{cmd, args}})`.
 * Опрос состояния: 500 мс (`state`).
 
@@ -99,6 +107,8 @@ PROTOFON — локальный десктоп-транскрибатор вст
 | `models_dir` | `<APP_ROOT>\models` | Папка моделей |
 | `exports_dir` | `<APP_ROOT>\exports` | Папка экспорта |
 | `inference_mode` | `cpu` | `gpu` / `cpu` / `hybrid` |
+| `stt_inference_mode` | `cpu` | Отдельный режим STT (пусто = `inference_mode`) |
+| `llm_inference_mode` | `cpu` | Отдельный режим LLM (пусто = `inference_mode`) |
 | `audio_source` | `mic` | `mic` / `loopback` / `both` |
 | `input_device` | пусто | ID устройства (пусто — по умолчанию) |
 | `stt_engine` | `gigaam` | `gigaam` / `whisper` / `parakeet` / `vosk` / `cloud` |
@@ -116,10 +126,16 @@ PROTOFON — локальный десктоп-транскрибатор вст
 | `tail_chars` | `400` | Размер текстового хвоста |
 | `ring_ms` | `60000` | Ёмкость кольцевого буфера |
 | `hotwords_enabled` | `true` | Нативные hotwords |
+| `speaker_diarization` | `true` | Автоматическая диаризация live/batch |
+| `speaker_cluster_threshold` | `0.75` | Порог кластеризации (выше = меньше спикеров) |
+| `speaker_max_speakers` | `0` | 0 = авто; >0 = число спикеров |
+| `speaker_window_shift_ratio` | `0.15` | Шаг окна pyannote (быстрее при 0.15) |
+| `speaker_embedding_model` | пусто | BYO embedding ONNX; пусто = `<models>/speakers/wespeaker...` |
+| `speaker_segmentation_model` | пусто | BYO pyannote ONNX; пусто = `<models>/speakers/pyannote.../model.int8.onnx` |
 
 ## 5. API (JSON, `POST /api`)
 Формат запроса: `{"cmd":"<команда>","args":{...}}`; ответ — JSON с полем `ok`.
-Команды: `ping`, `boot`, `state`, `dirs`, `devices`, `start`, `pause`, `resume`, `stop`, `clear`, `save_config`, `glossary_list/add/remove/import/export`, `prompts_list/prompt_save/prompt_delete`, `postprocess`, `export`, `models_catalog`, `model_download`, `set_model_dir`, `set_stt_model`, `set_llm_model`, `window_closed`.
+Команды: `ping`, `boot`, `state`, `dirs`, `devices`, `start`, `pause`, `resume`, `stop`, `clear`, `save_config`, `glossary_list/add/remove/import/export`, `prompts_list/prompt_save/prompt_delete`, `postprocess`, `export`, `models_catalog`, `model_download`, `set_model_dir`, `set_stt_model`, `set_llm_model`, `speakers_list/rename/add_slot`, `batch_add/list/start/cancel/clear`, `stt_load/reset`, `llm_load/reset`, `window_closed`.
 
 ### 5.1. Примеры
 ```json
@@ -197,24 +213,53 @@ PROTOFON — MIT. Внешние модели и движки перечисле
 * Живой тест: микрофон + русский TTS, 3 реплики, Refined отличается от Raw, замена `один эс → 1С` и откат подтверждены. Loopback на тестовом стенде дал нулевой поток (нужен выбор/default render endpoint); это ограничение стенда, не логики глоссария; микрофонный путь проверен.
 * Опциональный espeak-ng: настройки и чекбокс присутствуют; G2P-бэкенд подключается только при наличии `espeak-ng` и явном включении; по умолчанию используется собственный графемный кодер.
 
-## 11. v3.0 (частично) — имена слотов спикеров
+## 11. v3.0 — имена слотов и акустическая диаризация
 
-* Реестр `<APP_ROOT>/speakers.json`: слоты `SPEAKER_01…` с необязательными именами; по умолчанию 8 слотов, кнопка «＋ слот» расширяет список.
+* Реестр слотов: 8 слотов `SPEAKER_01…SPEAKER_08`, кнопка «＋ слот» расширяет список. **Новая запись всегда начинается с пустых имён**; глобальный `speakers.json` не подмешивается в новый таймлайн (иначе имя из прошлой встречи выглядело бы как значение по умолчанию).
 * Сайдкар архива `<archive>.speakers.json`: имена конкретной транскрибации; при переименовании/удалении архива сайдкар перемещается/удаляется вместе с ним.
 * API: `speakers_list {archive?}`, `speakers_rename {id,name,archive?}`, `speakers_add_slot {archive?}`.
-* UI: панель «Спикеры» в шапке страницы транскрибации (до/во время записи) и в шапке детальной страницы архива; пустое имя отображается как «Спикер N».
+* UI: панель «Спикеры» в шапке страницы транскрибации и в шапке детальной страницы архива; пустое имя отображается как «Спикер N», введённое имя автоматически подставляется во все реплики этого `speaker_id` и в экспорт/LLM.
 * `Segment.speaker_id` — стабильный id; `Segment.speaker` — отображаемое имя. При переименовании все сегменты с этим `speaker_id` обновляются; `full_transcript`/экспорт/LLM получают имена.
 * Архивный рендер: при переименовании строка `[HH:MM:SS] СтароеИмя: …` заменяется на новое имя в raw/refined/protocol.
-* Ограничение среза: акустическая диаризация (`SourceSplit`/`AcousticHeuristic`/`OnnxEmbedding`), слияние спикеров, фильтр по спикеру, статистика речи и `voices.bin` ещё не реализованы; сейчас все live-сегменты получают `SPEAKER_01`, а имена слотов задаются вручную. Это следующий этап v3.
+* **Диаризация встроена:** `src/diarize.rs` вызывает `sherpa-onnx-offline-speaker-diarization.exe` (модели WeSpeaker CAM++ и pyannote segmentation), stage-каталог — `engines/sherpa/speaker_stage` (ASCII/короткие пути). Порог кластеризации по умолчанию `0.75`, шаг окна `0.15`; в UAT 60-секундный файл дал 2 спикеров (7/9 реплик).
+* **Live:** запись сохраняется в `tmp/live_recording.wav`; после `stop` диаризация размечает спикеров, одиночные сегменты получают метку, а смешанные сегменты режутся на непересекающиеся интервалы и перераспознаются по отдельности. Итог: разные спикеры не смешиваются в одной реплике.
+* **Batch:** диаризация выполняется до STT; `speaker_chunks` группирует соседние интервалы одного спикера (не пересекая смену голоса) и распознаёт каждый кусок отдельно.
+* Модели спикеров и sherpa CLI не входят в репозиторий/инсталлятор; без них включается явный fallback «один спикер». BYO-пути и параметры задаются в настройках.
+* Остаётся на следующий этап: `SourceSplit` (раздельные Mic/Loopback), `AcousticHeuristic`, `OfflineRefinement` с `voices.bin`, merge/filter/статистика спикеров.
 
-## 12. v4.0 (частично) — файлы / очередь
+## 12. v4.0 — файлы / очередь
 
 * Новый раздел UI «Файлы / Очередь»: выбор файла, добавление в FIFO-очередь, старт, отмена, очистка готовых, прогресс, кнопка «Открыть» для готового архива.
 * `src/batch.rs`: `BatchState`/`BatchJob`; фоновая обработка в отдельном потоке; декодирование внешним `ffmpeg` в `<APP_ROOT>/tmp/batch_<id>/audio.wav` (16 kHz mono PCM).
-* Пайплайн: файл → ffmpeg → нарезка `chunk_ms` → `trait SttEngine` → `Session::normalize_text` (v2) → Raw-архив + `*.refined.txt` + `*.srt` + `*.speakers.json`.
+* Пайплайн: файл → ffmpeg → диаризация → speaker-aware нарезка (не смешивает голоса) → `trait SttEngine` → `Session::normalize_text` (v2) → Raw-архив + `*.refined.txt` + `*.srt` + `*.speakers.json`.
 * Модель STT создаётся через `stt::create`; при ошибке/отсутствии модели задача получает понятную ошибку. Для видео берётся первая аудиодорожка средствами ffmpeg.
 * API: `batch_add {path}`, `batch_list`, `batch_start`, `batch_cancel`, `batch_clear`.
 * `.srt`: `HH:MM:SS,mmm --> HH:MM:SS,mmm`, текст с меткой спикера; экспорт live-транскрипта — кнопка `↓ .srt`.
-* Ограничения: полный файл декодируется на диск (не потоковое демультиплексирование), очередь не сохраняется между перезапусками, нет drag&drop, выбора аудиодорожки, процесса RDP/ProcessLoopback и встроенной диаризации; `batch_cancel` останавливает после текущего чанка. Это следующий этап v4.
+* Ограничения: полный файл декодируется на диск (не потоковое демультиплексирование), очередь не сохраняется между перезапусками, нет drag&drop, выбора аудиодорожки и процесса RDP/ProcessLoopback; `batch_cancel` останавливает после текущего чанка.
 
+## 13. Доработки раунда 2026-12-27 (пункты пользователя)
 
+1. **Разные спикеры:** v3-диаризация подключена к live и batch; смешанные фрагменты режутся и перераспознаются.
+2. **Пустые слоты по умолчанию:** новая запись/файл стартуют с пустыми именами и подписями «Спикер N»; ввод имени мгновенно заменяет подпись во всём таймлайне; архивные имена — в сайдкаре.
+3. **Прогресс:** STT показывает «Загрузка STT… N%», LLM — «Загрузка LLM… N%» (`LlmServerStatus.progress` обновляется при старте/ожидании/прогреве).
+4. **Без смешения в одном фрагменте:** batch режет по диаризации; live пересобирает смешанные сегменты непересекающимися интервалами.
+5. **Порог глоссария:** пояснение в UI и «?» с нативным tooltip; подсказка также у индивидуального порога термина.
+6. **Скорость:** STT-потоки увеличены до 16 (по числу ядер), диаризация использует int8-сегментацию, 4–8 потоков и шаг окна 0.15 (60 с: диаризация ~4–9 с вместо ~15 с; весь batch 60 с — ~23 с). Текущий sherpa-runtime CPU-only: выбор «Видеокарта» для STT не даст ускорения без CUDA-сборки (`onnxruntime_providers_cuda.dll`); проверка и fallback встроены, подсказка выводится в настройках. Для локальной LLM GPU-слои работают, для облачной LLM GPU не требуется.
+7. **Шаблоны:** бейдж «встроенный/свой» вынесен в нижнюю строку карточки (id слева, бейдж справа) — не зависит от длины заголовка.
+8. **Облачная LLM:** при `llm_engine=cloud` кнопка загрузки скрыта, локальная модель не требуется; API-команда `llm_load` возвращает ok без запуска; переключение обратно на local возвращает кнопку и требование загрузки.
+9. **Несохранённые настройки:** при уходе с экрана настроек появляется модальное окно с выбором «Сохранить», «Уйти без сохранения», «Отмена».
+10. **Раздельные режимы:** `stt_inference_mode`/`llm_inference_mode`; при облачном LLM блок режима/сервера LLM отключается (визуально и по `disabled`); при облачном STT отключается режим STT.
+11. **Логотип:** `/logo.png` и `<img class="mark">` в шапке; ярлык `C:\Users\balin\Desktop\PROTOFON.lnk` использует `assets\protofon.ico`, созданный из логотипа.
+
+### 13.1. Проверки раунда
+* `cargo test`: **32 passed, 0 failed, 3 ignored**.
+* Batch `ru_book_mix_rec_0055.flac` (60 с): 16 реплик, спикеры 7/9, SRT с таймкодами; ~23 с с диаризацией, пустые имена по умолчанию.
+* Live-микрофон (22 с): диаризация выполнена, сегменты получили «Спикер 1/2», пересечения устранены; качество микрофонного захвата на стенде ниже файлового.
+* Облачная LLM: `postprocess` на архиве 88 КБ — `ok:true`, 20 с, без локальной загрузки.
+* UI: логотип, скрытая кнопка LLM, disabled-режим LLM, модальное окно несохранённых изменений, подсказка порога, бейджи шаблонов — скриншоты `docs/uat/v2v3v4/final/`.
+* Ярлык: `IconLocation=D:\AI\PROTOFON\assets\protofon.ico,0`.
+
+### 13.2. Ограничения
+* Архив, сохранённый до этой доработки, не содержит исходного аудио; переразметить старый таймлайн без повторной обработки файла нельзя.
+* Модель диаризации и sherpa CLI — внешние; для GPU STT нужна CUDA-сборка sherpa-onnx (в поставке CPU).
+* Полный RDP/ProcessLoopback и потоковый batch остаются нереализованными.

@@ -93,17 +93,20 @@ impl LlmEngine for OpenAiCompatEngine {
             "stream": false
         });
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
-        let tmp = std::env::temp_dir().join(format!("protofon_llm_{}.json", crate::util::now_unix()));
-        std::fs::write(&tmp, body.to_string()).map_err(|e| e.to_string())?;
         let mut cmd = Command::new("curl.exe");
         #[cfg(windows)] { cmd.creation_flags(0x08000000); }
         cmd.arg("-sS").arg("--max-time").arg("300").arg("-X").arg("POST");
         cmd.arg("-H").arg("Content-Type: application/json");
         if !self.api_key.is_empty() { cmd.arg("-H").arg(format!("Authorization: Bearer {}", self.api_key)); }
-        cmd.arg("--data-binary").arg(format!("@{}", tmp.display()));
+        cmd.arg("--data-binary").arg("@-");
         cmd.arg(&url);
-        let out = cmd.output().map_err(|e| format!("Не удалось вызвать curl: {e}"))?;
-        let _ = std::fs::remove_file(&tmp);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("Не удалось вызвать curl: {e}"))?;
+        if let Some(mut input) = child.stdin.take() {
+            use std::io::Write;
+            input.write_all(body.to_string().as_bytes()).map_err(|e| format!("LLM stdin: {e}"))?;
+        }
+        let out = child.wait_with_output().map_err(|e| format!("LLM curl: {e}"))?;
         if !out.status.success() { return Err(format!("Облачный LLM вернул ошибку: {}", String::from_utf8_lossy(&out.stderr))); }
         let body = String::from_utf8_lossy(&out.stdout).to_string();
         let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("Некорректный ответ LLM: {e}"))?;

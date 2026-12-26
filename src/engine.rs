@@ -57,6 +57,7 @@ pub struct Session {
     pub glossary: Mutex<Glossary>,
     pub compiled_glossary: Mutex<CompiledGlossary>,
     pub speaker_book: Mutex<SpeakerBook>,
+    pub record_path: Mutex<String>,
     pub model_dir: std::path::PathBuf,
     pub app_root: std::path::PathBuf,
     pub sink: Arc<AudioSink>,
@@ -94,12 +95,16 @@ impl Session {
         let capacity = (cfg.ring_ms as usize / 1000) * TARGET_RATE as usize;
         let stt = crate::stt::create(&cfg, &model_dir);
         let compiled = glossary.compile();
-        let speaker_book = SpeakerBook::load_global(&app_root);
+        // Новые записи всегда начинают с пустых слотов; имена приходят из UI
+        // или из сайдкара архива. Глобальный speakers.json не подмешиваем,
+        // чтобы «Иван» из прошлой встречи не появлялся в новой.
+        let speaker_book = SpeakerBook::with_default_slots();
         Arc::new(Session {
             cfg,
             glossary: Mutex::new(glossary),
             compiled_glossary: Mutex::new(compiled),
             speaker_book: Mutex::new(speaker_book),
+            record_path: Mutex::new(String::new()),
             model_dir,
             app_root,
             sink: Arc::new(AudioSink::new(capacity)),
@@ -418,6 +423,11 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     drop(stt_guard);
     let handle = crate::audio::start(&session.cfg.audio_source, &session.cfg.input_device, session.sink.clone())?;
     *session.capture.lock().unwrap() = Some(handle);
+    let rec = session.app_root.join("tmp").join("live_recording.wav");
+    if let Ok(mut p) = session.record_path.lock() {
+        *p = rec.display().to_string();
+    }
+    let _ = session.sink.start_record(&rec);
     *session.started_at.lock().unwrap() = Some(std::time::Instant::now());
     session.stop_worker.store(false, Ordering::Relaxed);
     *session.last_error.lock().unwrap() = String::new();
@@ -473,12 +483,17 @@ pub fn stop_recording(session: &Arc<Session>) {
         }
     }
     flush_pending(session, true);
+    let _ = session.sink.stop_record();
     *session.phase.lock().unwrap() = Phase::Idle;
     session.sink.ring.lock().unwrap().clear();
     session.commit.lock().unwrap().samples_processed = 0;
 }
 
 pub fn clear_session(session: &Arc<Session>) {
+    let _ = session.sink.stop_record();
+    let p = session.record_path.lock().map(|x| x.clone()).unwrap_or_default();
+    if !p.is_empty() { let _ = std::fs::remove_file(&p); }
+    if let Ok(mut x) = session.record_path.lock() { x.clear(); }
     session.segments.lock().unwrap().clear();
     session.draft_text.lock().unwrap().clear();
     *session.commit.lock().unwrap() = CommitState::default();

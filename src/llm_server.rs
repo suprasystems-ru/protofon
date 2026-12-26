@@ -7,6 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +16,8 @@ pub struct LlmServerStatus {
     pub port: u16,
     pub model: String,
     pub detail: String,
+    #[serde(default)]
+    pub progress: u8,
 }
 
 struct ServerState {
@@ -27,6 +30,7 @@ struct ServerState {
 
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 static LAST_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
+static PROGRESS: AtomicU8 = AtomicU8::new(0);
 
 pub fn exe_path(engines_dir: &Path) -> PathBuf {
     for p in [engines_dir.join("llama").join("llama-server.exe"), engines_dir.join("llama-server.exe"), engines_dir.join("bin").join("llama-server.exe")] {
@@ -94,6 +98,7 @@ pub fn http_post_json(port: u16, path: &str, body: &str, timeout_ms: u64) -> Res
 
 /// Запускает llama-server, если он ещё не запущен; возвращает признак «только что запущен».
 pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32, ctx_size: u32) -> Result<bool, String> {
+    PROGRESS.store(5, Ordering::Relaxed);
     if let Ok(mut g) = LAST_EXE.lock() { *g = Some(exe.to_path_buf()); }
     if !exe.exists() { return Err(format!("llama-server не найден: {}", exe.display())); }
     if !model.exists() { return Err(format!("Файл модели LLM не найден: {}", model.display())); }
@@ -131,6 +136,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
     cmd.current_dir(&dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let child = cmd.spawn().map_err(|e| format!("Не удалось запустить llama-server: {e}"))?;
+    PROGRESS.store(10, Ordering::Relaxed);
     *guard = Some(ServerState { child: Some(child), port, model: model.to_path_buf(), gpu_layers, last_error: String::new() });
     // Ждём готовности /health (до 90 с).
     let start = std::time::Instant::now();
@@ -143,6 +149,8 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
             let _ = stop();
             return Err("llama-server не ответил за 90 секунд".into());
         }
+        let pct = (10 + (start.elapsed().as_secs() * 80 / 90)).min(90) as u8;
+        PROGRESS.store(pct, Ordering::Relaxed);
         std::thread::sleep(std::time::Duration::from_millis(350));
     }
 }
@@ -150,11 +158,13 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
 /// Предпрогрев: запуск сервера и лёгкий запрос (max_tokens=1) для загрузки модели в память.
 pub fn warm(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32) -> Result<LlmServerStatus, String> {
     ensure_running(exe, model, port, gpu_layers, idle_seconds, 8192)?;
+    PROGRESS.store(95, Ordering::Relaxed);
     let body = serde_json::json!({
         "model": "local", "messages": [{"role": "user", "content": "ping"}],
         "max_tokens": 1, "temperature": 0.0, "stream": false
     }).to_string();
     http_post_json(port, "/v1/chat/completions", &body, 120_000)?;
+    PROGRESS.store(100, Ordering::Relaxed);
     let st = status(port, model)?;
     if st.state != "ready" && st.state != "sleeping" { return Err(format!("LLM не готова: {}", st.detail)); }
     Ok(st)
@@ -169,17 +179,18 @@ pub fn status(port: u16, model: &Path) -> Result<LlmServerStatus, String> {
     match http_get(port, "/props", 1500) {
         Ok(props) => {
             let sleeping = props.contains("\"is_sleeping\":true") || props.contains("\"is_sleeping\": true");
-            Ok(LlmServerStatus { state: if sleeping { "sleeping".into() } else { "ready".into() }, port, model: model_s, detail: if sleeping { "модель выгружена из памяти".into() } else { "модель загружена".into() } })
+            Ok(LlmServerStatus { state: if sleeping { "sleeping".into() } else { "ready".into() }, port, model: model_s, detail: if sleeping { "модель выгружена из памяти".into() } else { "модель загружена".into() }, progress: if sleeping { 100 } else { PROGRESS.load(Ordering::Relaxed).max(100) } })
         }
         Err(_) => {
-            if alive { Ok(LlmServerStatus { state: "loading".into(), port, model: model_s, detail: "сервер запускается".into() }) }
-            else { Ok(LlmServerStatus { state: "stopped".into(), port, model: model_s, detail: "сервер не запущен".into() }) }
+            if alive { Ok(LlmServerStatus { state: "loading".into(), port, model: model_s, detail: "сервер запускается".into(), progress: PROGRESS.load(Ordering::Relaxed).max(5) }) }
+            else { Ok(LlmServerStatus { state: "stopped".into(), port, model: model_s, detail: "сервер не запущен".into(), progress: 0 }) }
         }
     }
 }
 
 /// Остановить сервер и освободить память (остывание/выгрузка).
 pub fn stop() -> Result<(), String> {
+    PROGRESS.store(0, Ordering::Relaxed);
     let mut guard = SERVER.lock().unwrap();
     let mut port = None;
     if let Some(st) = guard.as_mut() {

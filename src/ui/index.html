@@ -19,7 +19,7 @@
   body{display:flex;flex-direction:column;}
   header.top{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--bg-crust);border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;}
   .logo{display:flex;align-items:center;gap:8px;}
-  .logo .mark{width:24px;height:24px;border:2px solid var(--accent-amber);display:grid;place-items:center;font-family:var(--font-mono);font-weight:700;color:var(--accent-amber);font-size:12px;}
+  .logo .mark{width:28px;height:28px;object-fit:contain;display:block;filter:drop-shadow(0 0 4px rgba(254,128,25,.35));}
   .logo .name{font-family:var(--font-mono);font-size:14px;letter-spacing:2px;font-weight:700;}
   .logo .sub{font-family:var(--font-mono);font-size:9px;color:var(--text-muted);letter-spacing:1px;text-transform:uppercase;}
   .pill{font-family:var(--font-mono);font-size:10.5px;padding:3px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-secondary);display:inline-flex;align-items:center;gap:5px;white-space:nowrap;}
@@ -96,11 +96,14 @@
   .repl:hover{background:rgba(254,128,25,.28);}
   .term-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);margin-bottom:5px;background:var(--bg-surface);flex-wrap:wrap;}
   .term-row input[type=text]{min-width:150px;}
+  .help{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border:1px solid var(--border-strong);border-radius:50%;font-family:var(--font-mono);font-size:9px;color:var(--text-muted);cursor:help;}
+  .help:hover{border-color:var(--accent-amber);color:var(--accent-amber);}
+  #llmModeBox input:disabled, #llmInferenceToggle button:disabled, #sttInferenceToggle button:disabled{opacity:.35;cursor:not-allowed;}
 </style>
 </head>
 <body>
 <header class="top">
-  <div class="logo"><div class="mark">P</div><div><div class="name">PROTOFON</div><div class="sub">транскрибатор · протоколёр встреч</div></div></div>
+  <div class="logo"><img class="mark" src="/logo.png" alt="PROTOFON" /><div><div class="name">PROTOFON</div><div class="sub">транскрибатор · протоколёр встреч</div></div></div>
   <span class="pill" id="phasePill"><span class="dot"></span><span id="phaseText">ОЖИДАНИЕ</span></span>
   <span class="pill" id="modePill">РЕЖИМ: <b id="modeText">ПРОЦЕССОР</b></span>
   <span class="pill ok" id="modelPill">STT: <b id="sttText">GigaAM v4</b></span>
@@ -198,7 +201,7 @@
           <div class="row">
             <input type="text" id="newTerm" class="grow" placeholder="Эталон, например Битрикс24" />
             <input type="text" id="newTermAliases" class="grow" placeholder="Алиасы через ; (b3x; би трикс)" />
-            <input type="number" id="newTermThreshold" min="0" max="1" step="0.01" placeholder="Порог" style="width:90px;" />
+            <input type="number" id="newTermThreshold" min="0" max="1" step="0.01" placeholder="Порог" title="Индивидуальный порог 0…1. Пусто — используется глобальный. Чем выше, тем строже замена." style="width:90px;" />
             <button class="primary small" id="btnAddTerm">＋ Добавить</button>
             <button class="ghost small" id="btnImportTerms">↑ Импорт</button>
             <button class="ghost small" id="btnExportTerms">↓ JSON</button>
@@ -209,7 +212,7 @@
         <div class="panel">
           <h3>Настройки нормализатора</h3>
           <div class="row">
-            <label class="f" style="flex:0 0 120px;"><span>Порог</span><input type="number" id="glossaryThreshold" min="0" max="1" step="0.01" value="0.82" /></label>
+            <label class="f" style="flex:0 0 150px;"><span>Порог <span class="help" title="Порог сходства от 0 до 1. Чем выше — тем строже совпадение: меньше ложных замен, но больше искажённых терминов останется как есть. 0.82–0.86 — рекомендуемый диапазон; для коротких терминов (1–2 звука) ставьте выше. У термина можно задать индивидуальный порог.">?</span></span><input type="number" id="glossaryThreshold" min="0" max="1" step="0.01" value="0.82" /></label>
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossaryNumbers" checked /> числа словами</label>
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossarySpaces" checked /> игнорировать пробелы</label>
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossaryHighlight" checked /> подсвечивать замены</label>
@@ -218,7 +221,7 @@
             <button class="primary small" id="btnSaveGlossarySettings">Сохранить настройки</button>
             <button class="ghost small" id="btnReapplyGlossary">↻ Переприменить глоссарий</button>
           </div>
-          <div class="hint">Порог — глобальный; у термина можно задать свой. Замены в Refined можно отменять кликом.</div>
+          <div class="hint"><b>Порог</b> — это минимальное сходство фонетического ключа (0…1), при котором термин заменяется. Выше порог → строже и меньше ложных замен; ниже → ловит больше искажений, но может ошибаться. Глобальный порог действует для всех терминов; у отдельного термина можно задать свой. Замены в Refined можно отменять кликом.</div>
         </div>
         <div class="panel">
           <h3>Песочница</h3>
@@ -251,11 +254,27 @@
       <div class="scroll" style="flex:1;min-height:0;">
         <div class="settings-grid">
           <div class="panel wide"><h3>Папка моделей</h3><div class="row"><input type="text" id="modelsDir" class="grow" /><button class="ghost small" id="btnPickModelsDir">Выбрать папку…</button><button class="small" id="btnApplyModelsDir">Применить</button><button class="ghost small" id="btnRefreshModels">⟳ Обновить список</button></div><div class="hint" style="margin-top:5px;">Модели хранятся в выбранной внешней папке; сюда же скачиваются новые модели.</div></div>
-          <div class="panel"><h3>STT (распознавание речи)</h3><div class="row"><label class="f"><span>Движок</span><select id="sttEngine"><option value="gigaam">GigaAM v4</option><option value="whisper">Whisper</option><option value="parakeet">Parakeet</option><option value="vosk">Vosk</option><option value="cloud">Облачный STT</option></select></label><label class="f" style="flex:2;"><span>Путь к папке или файлу модели STT</span><div class="row"><input type="text" id="sttModelPath" style="flex:1" /><button type="button" class="ghost small" id="btnPickSttModel">Выбрать…</button></div></label></div><div class="row" style="margin-top:6px;"><button class="primary small" id="btnDownloadStt">↓ Скачать выбранную модель</button><span class="hint" id="sttModelStatus"></span></div><div class="row" style="margin-top:6px;"><label class="f"><span>Адрес облачного STT</span><input type="text" id="cloudSttUrl" /></label><label class="f"><span>Ключ доступа</span><input type="password" id="cloudSttKey" /></label><label class="f"><span>Модель</span><input type="text" id="cloudSttModel" /></label></div></div>
+          <div class="panel"><h3>STT (распознавание речи)</h3>
+            <div class="row"><label class="f"><span>Движок</span><select id="sttEngine"><option value="gigaam">GigaAM v4</option><option value="whisper">Whisper</option><option value="parakeet">Parakeet</option><option value="vosk">Vosk</option><option value="cloud">Облачный STT</option></select></label><label class="f" style="flex:2;"><span>Путь к папке или файлу модели STT</span><div class="row"><input type="text" id="sttModelPath" style="flex:1" /><button type="button" class="ghost small" id="btnPickSttModel">Выбрать…</button></div></label></div>
+            <div class="row" style="margin-top:6px;"><button class="primary small" id="btnDownloadStt">↓ Скачать выбранную модель</button><span class="hint" id="sttModelStatus"></span></div>
+            <div class="row" style="margin-top:6px;"><label class="f"><span>Адрес облачного STT</span><input type="text" id="cloudSttUrl" /></label><label class="f"><span>Ключ доступа</span><input type="password" id="cloudSttKey" /></label><label class="f"><span>Модель</span><input type="text" id="cloudSttModel" /></label></div>
+            <div class="row" style="margin-top:8px;align-items:center;"><span class="hint" style="min-width:100px;">Режим STT</span><div class="radio-row" id="sttInferenceToggle"><button data-mode="gpu">ВИДЕОКАРТА</button><button data-mode="cpu">ПРОЦЕССОР</button><button data-mode="hybrid">ГИБРИД</button></div><span class="hint" id="sttModeHint"></span></div>
+          </div>
           <div class="panel"><h3>LLM (обработка встречи)</h3><div class="row"><label class="f"><span>Движок</span><select id="llmEngine"><option value="local">Локальный llama.cpp</option><option value="cloud">Облачный сервис, совместимый с OpenAI API</option></select></label><label class="f" style="flex:2;"><span>Путь к GGUF-файлу модели LLM</span><div class="row"><input type="text" id="llmModelPath" style="flex:1" /><button type="button" class="ghost small" id="btnPickLlmModel">Выбрать файл…</button></div></label></div><div class="row" style="margin-top:6px;"><label class="f"><span>Адрес сервиса</span><input type="text" id="llmCloudUrl" placeholder="https://api.openai.com/v1" /></label><label class="f"><span>Ключ доступа</span><input type="password" id="llmCloudKey" /></label><label class="f"><span>Модель</span><input type="text" id="llmCloudModel" /></label></div></div>
           <div class="panel"><h3>Найдено в папке моделей</h3><div id="modelsLocal" class="scroll" style="max-height:220px;"></div></div>
           <div class="panel"><h3>Доступные модели для скачивания</h3><div id="modelsCatalog" class="scroll" style="max-height:220px;"></div></div>
-          <div class="panel"><h3>Режим и сервер LLM</h3><div class="row"><div class="radio-row" id="inferenceToggle"><button data-mode="gpu">ВИДЕОКАРТА</button><button data-mode="cpu">ПРОЦЕССОР</button><button data-mode="hybrid">ГИБРИД</button></div><label class="f" style="flex:0 0 230px;"><span>Слоёв LLM на видеокарту</span><input type="number" id="llmGpuLayers" min="0" max="999" value="0" /></label></div><div class="row" style="margin-top:6px;"><label class="f"><span>Порт сервера LLM</span><input type="number" id="llmServerPort" min="1024" max="65535" value="8898" /></label><label class="f"><span>Сон после простоя, сек</span><input type="number" id="llmIdleSeconds" min="0" max="3600" value="60" /></label><label class="f"><span>Размер контекста</span><input type="number" id="llmCtxSize" min="512" max="65536" step="512" value="8192" /></label></div><div class="hint" id="llmServerStatus">Состояние LLM: сервер не запущен</div></div>
+          <div class="panel"><h3>Режим и сервер LLM</h3>
+            <div id="llmModeBox">
+              <div class="row"><span class="hint" style="min-width:100px;">Режим LLM</span><div class="radio-row" id="llmInferenceToggle"><button data-mode="gpu">ВИДЕОКАРТА</button><button data-mode="cpu">ПРОЦЕССОР</button><button data-mode="hybrid">ГИБРИД</button></div><label class="f" style="flex:0 0 230px;"><span>Слоёв LLM на видеокарту</span><input type="number" id="llmGpuLayers" min="0" max="999" value="0" /></label></div>
+              <div class="row" style="margin-top:6px;"><label class="f"><span>Порт сервера LLM</span><input type="number" id="llmServerPort" min="1024" max="65535" value="8898" /></label><label class="f"><span>Сон после простоя, сек</span><input type="number" id="llmIdleSeconds" min="0" max="3600" value="60" /></label><label class="f"><span>Размер контекста</span><input type="number" id="llmCtxSize" min="512" max="65536" step="512" value="8192" /></label></div>
+            </div>
+            <div class="hint" id="llmServerStatus">Состояние LLM: сервер не запущен</div>
+          </div>
+          <div class="panel"><h3>Спикеры (диаризация)</h3>
+            <div class="row"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="speakerDiarization" checked /> автоматически разделять голоса</label><label class="f" style="flex:0 0 180px;"><span>Порог кластеризации</span><input type="number" id="speakerThreshold" min="0.1" max="1" step="0.01" value="0.75" /></label><label class="f" style="flex:0 0 150px;"><span>Спикеров (0=авто)</span><input type="number" id="speakerMax" min="0" max="20" value="0" /></label><label class="f" style="flex:0 0 150px;"><span title="Шаг окна pyannote: 0.1 — точнее/медленнее, 0.2 — быстрее.">Шаг окна</span><input type="number" id="speakerWindow" min="0.05" max="0.5" step="0.01" value="0.15" /></label></div>
+            <div class="row" style="margin-top:6px;"><label class="f" style="flex:1;"><span>Embedding-модель спикера (.onnx)</span><input type="text" id="speakerEmbeddingPath" /></label><label class="f" style="flex:1;"><span>Сегментация pyannote (.onnx)</span><input type="text" id="speakerSegmentationPath" /></label></div>
+            <div class="hint">Модели и sherpa CLI не входят в дистрибутив. По умолчанию ищутся в <code>&lt;models&gt;/speakers</code> и <code>engines/sherpa</code>. После остановки записи или обработки файла спикеры уточняются автоматически; имена слотов подставляются в таймлайн.</div>
+          </div>
           <div class="panel"><h3>Аудио и буфер</h3><div class="row"><label class="f"><span>Порог детектора речи</span><input type="number" id="vadThreshold" min="0" max="0.2" step="0.001" value="0.012" /></label><label class="f"><span>Окно буфера, мс</span><input type="number" id="ringMs" min="10000" max="300000" step="5000" value="60000" /></label><label class="f"><span>Текстовый хвост, символов</span><input type="number" id="tailChars" min="0" max="2000" step="50" value="400" /></label><label class="f"><span>Горячие слова</span><select id="hotwordsEnabled"><option value="true">Включены</option><option value="false">Выключены</option></select></label></div></div>
           <div class="panel wide"><div class="row"><button class="primary" id="btnSaveSettings">Сохранить настройки</button><span class="hint" id="dirsInfo"></span></div></div>
         </div>
@@ -281,6 +300,7 @@
     <input type="text" id="modalInput" />
     <div class="row" style="justify-content:flex-end;gap:6px;">
       <button class="ghost small" id="modalCancel">Отмена</button>
+      <button class="ghost small" id="modalAlt" style="display:none;">Уйти без сохранения</button>
       <button class="primary small" id="modalOk">ОК</button>
     </div>
   </div>
@@ -311,26 +331,56 @@
   let pendingName = "";
   let recordRenderSig = null;
   let modalOkCb = null;
+  let modalAltCb = null;
+  let modalCancelCb = null;
+  let settingsDirty = false;
+  let suppressSettingsDirty = false;
   function toast(msg, isErr){ const t=$("#toast"); if(!t) return; t.textContent=msg; t.className="toast show"+(isErr?" err":""); clearTimeout(t._h); t._h=setTimeout(function(){ t.className="toast"; }, 3600); }
   function call(cmd, args){ return fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:cmd,args:args||{}})}).then(r=>r.json()).catch(e=>({ok:false,error:"Ошибка связи с ядром: "+e})); }
   function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
   function fmtMs(ms){ const t=Math.floor((ms||0)/1000), h=Math.floor(t/3600), m=Math.floor((t%3600)/60), s=t%60, p=n=>String(n).padStart(2,"0"); return h>0?p(h)+":"+p(m)+":"+p(s):p(m)+":"+p(s); }
-  function llmLoaded(){ const s=boot&&boot.state&&boot.state.llm_server; return !!(s&&(s.state==="ready"||s.state==="sleeping")); }
+  function llmLoaded(){ if(boot&&boot.config&&boot.config.llm_engine==="cloud") return true; const s=boot&&boot.state&&boot.state.llm_server; return !!(s&&(s.state==="ready"||s.state==="sleeping")); }
   function baseName(name){ return String(name||"").replace(/\.txt$/i,""); }
   function displayTitle(name){ const b=baseName(name); return b.indexOf("transcription-")===0 ? "Транскрибация "+b.slice("transcription-".length) : b; }
   function updateCurrentNameLabel(){ const el=$("#currentName"); if(!el) return; const st=boot&&boot.state; const phase=st?st.phase:"idle"; let label="—"; if(phase==="recording"||phase==="paused"){ label=pendingName||"новая запись"; } else if(currentArchiveName){ label=displayTitle(currentArchiveName); } else if(hasRawText()){ label="не сохранена"; } el.textContent=label; el.title=currentArchiveName||pendingName||""; }
-  function closeModal(){ const b=$("#modalBackdrop"); if(b) b.style.display="none"; modalOkCb=null; }
-  function uiPrompt(title, defaultValue, placeholder, onOk){ $("#modalTitle").textContent=title; const msg=$("#modalMessage"); if(msg){ msg.textContent=""; msg.style.display="none"; } const inp=$("#modalInput"); inp.style.display=""; inp.value=defaultValue||""; inp.placeholder=placeholder||""; $("#modalOk").textContent="Сохранить"; modalOkCb=function(){ const v=inp.value.trim(); if(!v){ toast("Введите название",true); return; } closeModal(); onOk(v); }; $("#modalBackdrop").style.display="flex"; setTimeout(function(){ inp.focus(); inp.select(); },30); }
-  function uiConfirm(title, message, onOk){ $("#modalTitle").textContent=title; const msg=$("#modalMessage"); if(msg){ msg.textContent=message||""; msg.style.display=""; } const inp=$("#modalInput"); inp.style.display="none"; inp.value=""; $("#modalOk").textContent="Удалить"; modalOkCb=function(){ closeModal(); onOk(); }; $("#modalBackdrop").style.display="flex"; }
+  function closeModal(){ const b=$("#modalBackdrop"); if(b) b.style.display="none"; modalOkCb=null; modalAltCb=null; modalCancelCb=null; const alt=$("#modalAlt"); if(alt) alt.style.display="none"; }
+  function uiPrompt(title, defaultValue, placeholder, onOk){ const alt=$("#modalAlt"); if(alt) alt.style.display="none"; $("#modalTitle").textContent=title; const msg=$("#modalMessage"); if(msg){ msg.textContent=""; msg.style.display="none"; } const inp=$("#modalInput"); inp.style.display=""; inp.value=defaultValue||""; inp.placeholder=placeholder||""; $("#modalOk").textContent="Сохранить"; modalOkCb=function(){ const v=inp.value.trim(); if(!v){ toast("Введите название",true); return; } closeModal(); onOk(v); }; $("#modalBackdrop").style.display="flex"; setTimeout(function(){ inp.focus(); inp.select(); },30); }
+  function uiConfirm(title, message, onOk){ const alt=$("#modalAlt"); if(alt) alt.style.display="none"; $("#modalTitle").textContent=title; const msg=$("#modalMessage"); if(msg){ msg.textContent=message||""; msg.style.display=""; } const inp=$("#modalInput"); inp.style.display="none"; inp.value=""; $("#modalOk").textContent="Удалить"; modalOkCb=function(){ closeModal(); onOk(); }; $("#modalBackdrop").style.display="flex"; }
+  function uiUnsavedChanges(){
+    return new Promise(function(resolve){
+      const alt=$("#modalAlt"); if(alt){ alt.style.display=""; alt.textContent="Уйти без сохранения"; }
+      $("#modalTitle").textContent="Несохранённые изменения";
+      const msg=$("#modalMessage"); if(msg){ msg.textContent="В настройках есть изменения. Сохранить их перед переходом?"; msg.style.display=""; }
+      const inp=$("#modalInput"); if(inp) inp.style.display="none";
+      $("#modalOk").textContent="Сохранить";
+      modalOkCb=function(){ closeModal(); resolve("save"); };
+      modalAltCb=function(){ closeModal(); resolve("leave"); };
+      modalCancelCb=function(){ resolve("cancel"); };
+      $("#modalBackdrop").style.display="flex";
+    });
+  }
   function exportDefaultName(title, ext){ const d=new Date(); const p=n=>String(n).padStart(2,"0"); const ts=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"_"+p(d.getHours())+"-"+p(d.getMinutes())+"-"+p(d.getSeconds()); const safe=String(title||"export").replace(/[<>:"\/\\|?*\x00-\x1f]/g,"_").replace(/\s+/g," ").trim().slice(0,60)||"export"; return safe+"_"+ts+"."+ext; }
   async function pickSavePath(title, defaultName, ext){ const r=await call("pick_save_file",{title:title,default_name:defaultName,extension:ext}); if(!r.ok){ toast(r.error||"Не удалось открыть диалог сохранения",true); return null; } return r.path||null; }
   async function exportWithDialog(payload, ext, title){ const path=await pickSavePath(title, exportDefaultName(title, ext), ext); if(!path) return; const r=await call("export",Object.assign({}, payload, {format:ext, title:title, path:path})); if(r.ok) toast("Экспортировано: "+r.path); else toast(r.error,true); }
   $("#modalOk").addEventListener("click", function(){ if(modalOkCb) modalOkCb(); else closeModal(); });
-  $("#modalCancel").addEventListener("click", closeModal);
+  $("#modalAlt").addEventListener("click", function(){ if(modalAltCb) modalAltCb(); else closeModal(); });
+  $("#modalCancel").addEventListener("click", function(){ const cb=modalCancelCb; if(cb){ closeModal(); cb(); } else closeModal(); });
   $("#modalBackdrop").addEventListener("click", function(e){ if(e.target===this) closeModal(); });
   document.addEventListener("keydown", function(e){ const b=$("#modalBackdrop"); if(!b || b.style.display==="none") return; if(e.key==="Escape"){ e.preventDefault(); closeModal(); } else if(e.key==="Enter"){ e.preventDefault(); if(modalOkCb) modalOkCb(); } });
   // ===== Навигация =====
-  $$("nav.side .item").forEach(it => it.addEventListener("click", () => {
+  let navBusy = false;
+  $$("nav.side .item").forEach(it => it.addEventListener("click", async function(){
+    if(navBusy) return;
+    const target=it.dataset.view;
+    const onSettings=$("#view-settings").classList.contains("active");
+    if(onSettings && target!=="settings" && settingsDirty){
+      navBusy=true;
+      const choice=await uiUnsavedChanges();
+      if(choice==="cancel"){ navBusy=false; return; }
+      if(choice==="save"){ const ok=await saveSettings(); if(!ok){ navBusy=false; return; } }
+      settingsDirty=false;
+      navBusy=false;
+    }
     $$("nav.side .item").forEach(x => x.classList.toggle("active", x===it));
     const v = it.dataset.view;
     $$(".view").forEach(x => x.classList.toggle("active", x.id==="view-"+v));
@@ -339,6 +389,10 @@
     if(v==="prompts") loadPrompts();
     if(v==="settings") refreshModels();
   }));
+  function markSettingsDirty(){ if(!suppressSettingsDirty) settingsDirty=true; }
+  $("#view-settings").addEventListener("input", markSettingsDirty);
+  $("#view-settings").addEventListener("change", markSettingsDirty);
+  $("#view-settings").addEventListener("click", function(e){ if(e.target.closest("#btnSaveSettings")) return; if(e.target.closest("button,input,select")) settingsDirty=true; });
   // ===== Транскрибация =====
   function setPhase(phase){
     const p=(phase||"idle").toLowerCase();
@@ -358,9 +412,10 @@
     const dl=$("#btnDeleteCurrent"); if(dl) dl.disabled = p==="postprocessing";
   }
   function updateHeaderButtons(st){
+    if(!st) return;
     const sttBtn=$("#btnLoadStt"); if(sttBtn){ sttBtn.disabled=!!st.stt_loading; sttBtn.textContent = st.stt_loading ? ("Загрузка STT… " + (st.stt_progress||0) + "%") : (st.stt_loaded ? "Сбросить STT" : "Загрузить STT"); }
-    const llmBtn=$("#btnLoadLlm"); const ls=st.llm_server&&st.llm_server.state; if(llmBtn){ llmBtn.disabled = ls==="loading"; llmBtn.textContent = ls==="loading" ? "Загрузка LLM…" : ((ls==="ready"||ls==="sleeping") ? "Сбросить LLM" : "Загрузить LLM"); llmBtn.title = (st.llm_server&&st.llm_server.detail)||""; }
-    const sb=$("#sbLlm"); if(sb) sb.textContent = ({stopped:"не загружена",loading:"загружается",ready:"готова",sleeping:"в памяти (сон)"})[ls]||ls||"не загружена";
+    const llmBtn=$("#btnLoadLlm"); const ls=st.llm_server&&st.llm_server.state; const cloud=boot&&boot.config&&boot.config.llm_engine==="cloud"; if(llmBtn){ llmBtn.style.display=cloud?"none":""; llmBtn.disabled = ls==="loading"; const lp=(st.llm_server&&st.llm_server.progress)||0; llmBtn.textContent = ls==="loading" ? ("Загрузка LLM… " + lp + "%") : ((ls==="ready"||ls==="sleeping") ? "Сбросить LLM" : "Загрузить LLM"); llmBtn.title = (st.llm_server&&st.llm_server.detail)||""; }
+    const sb=$("#sbLlm"); if(sb) sb.textContent = cloud ? "облачная" : (({stopped:"не загружена",loading:"загружается",ready:"готова",sleeping:"в памяти (сон)"})[ls]||ls||"не загружена");
   }
   function hasRawText(){ const st=boot&&boot.state; return !!(st && st.segments && st.segments.length); }
   function updateActionButtons(){
@@ -409,10 +464,10 @@
     if(box.dataset.sig===sig) return;
     box.dataset.sig=sig;
     box.innerHTML=(slots||[]).map(function(s){
-      const id=s.id||"";
-      return '<label style="display:flex;align-items:center;gap:4px;font-size:11px;margin:0;">'
-        +'<span class="badge" title="'+esc(id)+'">'+esc(speakerDefault(id))+'</span>'
-        +'<input type="text" data-sp-id="'+esc(id)+'" value="'+esc(s.name||"")+'" placeholder="'+esc(speakerDefault(id))+'" style="width:112px;" />'
+      const id=s.id||""; const m=/SPEAKER_(\d+)/.exec(id); const num=m?String(parseInt(m[1],10)):"1";
+      return '<label style="display:flex;align-items:center;gap:4px;font-size:11px;margin:0;" title="'+esc(id)+'">'
+        +'<span class="badge" style="min-width:18px;text-align:center;">'+esc(num)+'</span>'
+        +'<input type="text" data-sp-id="'+esc(id)+'" value="'+esc(s.name||"")+'" placeholder="'+esc(speakerDefault(id))+'" style="width:116px;" />'
         +'</label>';
     }).join("");
     box.querySelectorAll("[data-sp-id]").forEach(function(inp){
@@ -763,7 +818,7 @@
   });
   // ===== Промпты =====
   async function loadPrompts(keepId){ const r=await call("prompts_list",{}); prompts=(r&&r.prompts)||[]; if(keepId){ selectedPromptId=keepId; } if(!selectedPromptId || !prompts.some(p=>p.id===selectedPromptId)){ selectedPromptId=prompts.length?prompts[0].id:null; } renderPrompts(); selectPrompt(selectedPromptId); }
-  function renderPrompts(){ const box=$("#promptsList"); if(!box) return; box.innerHTML=prompts.map(function(p){ return '<div class="list-item item'+(p.id===selectedPromptId?" active":"")+'" style="cursor:pointer" data-pid="'+esc(p.id)+'"><div><div class="nm">'+esc(p.name||p.id)+' <span class="badge '+(p.builtin?"amber":"")+'">'+(p.builtin?"встроенный":"свой")+'</span></div><div class="meta">'+esc(p.id)+'</div></div></div>'; }).join("")||'<div class="empty">Шаблонов нет.</div>'; box.querySelectorAll("[data-pid]").forEach(function(el){ el.addEventListener("click", function(){ selectPrompt(el.dataset.pid); }); }); }
+  function renderPrompts(){ const box=$("#promptsList"); if(!box) return; box.innerHTML=prompts.map(function(p){ return '<div class="list-item item'+(p.id===selectedPromptId?" active":"")+'" style="cursor:pointer;display:flex;flex-direction:column;align-items:stretch;gap:6px;" data-pid="'+esc(p.id)+'"><div class="nm" style="line-height:1.25;">'+esc(p.name||p.id)+'</div><div class="meta" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;"><span>'+esc(p.id)+'</span><span class="badge '+(p.builtin?"amber":"")+'">'+(p.builtin?"встроенный":"свой")+'</span></div></div>'; }).join("")||'<div class="empty">Шаблонов нет.</div>'; box.querySelectorAll("[data-pid]").forEach(function(el){ el.addEventListener("click", function(){ selectPrompt(el.dataset.pid); }); }); }
   function selectPrompt(id){ const p=prompts.find(x=>x.id===id); if(!p){ return; } selectedPromptId=id; $("#promptEditorTitle").textContent="Редактор шаблона: "+id; $("#promptName").value=p.name||p.id; $("#promptBody").value=p.body||""; $("#btnDeletePrompt").disabled=!!p.builtin; $("#btnResetPrompt").disabled=!p.builtin; renderPrompts(); }
   $("#btnNewPrompt").addEventListener("click", async function(){ const id=$("#newPromptId").value.trim(); if(!id){ toast("Введите код шаблона",true); return; } if(prompts.some(p=>p.id===id)){ selectPrompt(id); toast("Такой шаблон уже есть — открыт в редакторе"); return; } const r=await call("prompt_save",{id:id,name:id,body:"",builtin:false}); if(!r.ok){ toast(r.error,true); return; } $("#newPromptId").value=""; await loadPrompts(id); toast("Шаблон создан — отредактируйте и сохраните"); });
   $("#btnSavePrompt").addEventListener("click", async function(){ const id=selectedPromptId; if(!id){ toast("Выберите шаблон",true); return; } const p=prompts.find(x=>x.id===id); const r=await call("prompt_save",{id:id,name:$("#promptName").value.trim()||id,body:$("#promptBody").value,builtin:!!(p&&p.builtin)}); if(r.ok){ await loadPrompts(id); toast("Шаблон сохранён"); } else toast(r.error,true); });
@@ -778,20 +833,40 @@
     set("#llmEngine",cfg.llm_engine||"local"); set("#llmModelPath",cfg.llm_model_path||"");
     set("#llmCloudUrl",cfg.llm_cloud_url||""); set("#llmCloudKey",cfg.llm_cloud_key||""); set("#llmCloudModel",cfg.llm_cloud_model||"");
     set("#llmGpuLayers",cfg.llm_gpu_layers==null?0:cfg.llm_gpu_layers); set("#llmServerPort",cfg.llm_server_port||8898); set("#llmIdleSeconds",cfg.llm_idle_seconds==null?60:cfg.llm_idle_seconds); set("#llmCtxSize",cfg.llm_ctx_size||8192);
+    set("#speakerDiarization",cfg.speaker_diarization!==false); set("#speakerThreshold",(Number(cfg.speaker_cluster_threshold==null?0.75:cfg.speaker_cluster_threshold)).toFixed(2)); set("#speakerMax",cfg.speaker_max_speakers||0); set("#speakerWindow",(Number(cfg.speaker_window_shift_ratio==null?0.15:cfg.speaker_window_shift_ratio)).toFixed(2)); set("#speakerEmbeddingPath",cfg.speaker_embedding_model||""); set("#speakerSegmentationPath",cfg.speaker_segmentation_model||"");
     set("#audioSource",cfg.audio_source||"mic"); set("#chunkMs",cfg.chunk_ms||8000); set("#overlapMs",cfg.overlap_ms||800);
     set("#vadThreshold",(+cfg.vad_threshold||0.012).toFixed(3)); set("#ringMs",cfg.ring_ms||60000); set("#tailChars",cfg.tail_chars||400); set("#hotwordsEnabled",cfg.hotwords_enabled===false?"false":"true");
-    const mode=cfg.inference_mode||"cpu"; $$("#inferenceToggle button").forEach(b=>b.classList.toggle("on",b.dataset.mode===mode));
-    $("#modeText").textContent=({gpu:"ВИДЕОКАРТА",cpu:"ПРОЦЕССОР",hybrid:"ГИБРИД"})[mode]||mode.toUpperCase();
+    const sttMode=cfg.stt_inference_mode||cfg.inference_mode||"cpu"; const llmMode=cfg.llm_inference_mode||cfg.inference_mode||"cpu";
+    setModeToggle("#sttInferenceToggle",sttMode); setModeToggle("#llmInferenceToggle",llmMode);
+    updateModeLabels(); updateSettingsAvailability();
     $("#sttText").textContent=({gigaam:"GigaAM v4",whisper:"Whisper",parakeet:"Parakeet",vosk:"Vosk",cloud:"Облачный STT"})[cfg.stt_engine||"gigaam"]||(cfg.stt_engine||"gigaam");
   }
-  $$("#inferenceToggle button").forEach(b=>b.addEventListener("click",function(){ $$("#inferenceToggle button").forEach(x=>x.classList.toggle("on",x===b)); const mode=b.dataset.mode; $("#modeText").textContent=({gpu:"ВИДЕОКАРТА",cpu:"ПРОЦЕССОР",hybrid:"ГИБРИД"})[mode]||mode.toUpperCase(); if(mode==="gpu") $("#llmGpuLayers").value=999; if(mode==="cpu") $("#llmGpuLayers").value=0; if(mode==="hybrid") $("#llmGpuLayers").value=20; }));
+  function modeLabel(m){ return ({gpu:"ВИДЕОКАРТА",cpu:"ПРОЦЕССОР",hybrid:"ГИБРИД"})[m]||String(m||"cpu").toUpperCase(); }
+  function setModeToggle(sel, mode){ $$(sel+" button").forEach(b=>b.classList.toggle("on",b.dataset.mode===mode)); }
+  function currentMode(sel){ const b=$$(sel+" button.on")[0]; return b?b.dataset.mode:"cpu"; }
+  function updateModeLabels(){
+    const st=$("#modeText"); if(st) st.textContent="STT: "+($("#sttEngine").value==="cloud"?"ОБЛАЧНАЯ":modeLabel(currentMode("#sttInferenceToggle")))+" · LLM: "+($("#llmEngine").value==="cloud"?"ОБЛАЧНАЯ":modeLabel(currentMode("#llmInferenceToggle")));
+  }
+  function updateSettingsAvailability(){
+    const cloudStt=$("#sttEngine").value==="cloud";
+    $$("#sttInferenceToggle button").forEach(b=>{ b.disabled=cloudStt; });
+    const sh=$("#sttModeHint"); if(sh) sh.textContent=cloudStt?"Облачный STT: режим STT не используется":"GPU — только при наличии CUDA-провайдера sherpa; иначе автоматически CPU.";
+    const cloudLlm=$("#llmEngine").value==="cloud";
+    $$("#llmInferenceToggle button").forEach(b=>{ b.disabled=cloudLlm; });
+    const box=$("#llmModeBox"); if(box) box.querySelectorAll("input").forEach(el=>{ el.disabled=cloudLlm; });
+    const st=$("#llmServerStatus"); if(st && cloudLlm) st.textContent="Состояние LLM: облачный провайдер — локальная модель не требуется";
+  }
+  $$("#sttInferenceToggle button").forEach(b=>b.addEventListener("click",function(){ if(b.disabled) return; setModeToggle("#sttInferenceToggle",b.dataset.mode); updateModeLabels(); updateSettingsAvailability(); }));
+  $$("#llmInferenceToggle button").forEach(b=>b.addEventListener("click",function(){ if(b.disabled) return; setModeToggle("#llmInferenceToggle",b.dataset.mode); const mode=b.dataset.mode; if(mode==="gpu") $("#llmGpuLayers").value=999; if(mode==="cpu") $("#llmGpuLayers").value=0; if(mode==="hybrid") $("#llmGpuLayers").value=20; updateModeLabels(); updateSettingsAvailability(); }));
   $("#sttEngine").addEventListener("change", updateSttHint);
-  function updateSttHint(){ const eng=$("#sttEngine").value; const names={gigaam:"GigaAM v4",whisper:"Whisper",parakeet:"Parakeet",vosk:"Vosk",cloud:"Облачный STT"}; const found=localModels.filter(m=>m.kind==="stt").map(m=>m.name); const el=$("#sttModelStatus"); if(el) el.textContent = eng==="cloud" ? "Используется облачный сервис." : (found.length ? "Найдено: "+found.join(", ") : names[eng]+": в папке моделей не найдена — нажмите «Скачать выбранную модель»."); }
-  $("#btnSaveSettings").addEventListener("click", async function(){
-    const onBtn=$$("#inferenceToggle button.on")[0]; const mode=onBtn?onBtn.dataset.mode:"cpu";
-    const args={models_dir:$("#modelsDir").value,inference_mode:mode,llm_gpu_layers:parseInt($("#llmGpuLayers").value||"0",10),stt_engine:$("#sttEngine").value,stt_model_path:$("#sttModelPath").value,cloud_stt_url:$("#cloudSttUrl").value,cloud_stt_key:$("#cloudSttKey").value,cloud_stt_model:$("#cloudSttModel").value,llm_engine:$("#llmEngine").value,llm_model_path:$("#llmModelPath").value,llm_cloud_url:$("#llmCloudUrl").value,llm_cloud_key:$("#llmCloudKey").value,llm_cloud_model:$("#llmCloudModel").value,chunk_ms:parseInt($("#chunkMs").value||"8000",10),overlap_ms:parseInt($("#overlapMs").value||"800",10),vad_threshold:parseFloat($("#vadThreshold").value||"0.012"),ring_ms:parseInt($("#ringMs").value||"60000",10),tail_chars:parseInt($("#tailChars").value||"400",10),hotwords_enabled:$("#hotwordsEnabled").value==="true",llm_server_port:parseInt($("#llmServerPort").value||"8898",10),llm_idle_seconds:parseInt($("#llmIdleSeconds").value||"60",10),llm_ctx_size:parseInt($("#llmCtxSize").value||"8192",10)};
-    const r=await call("save_config",args); if(!r.ok){ toast(r.error,true); return; } toast("Настройки сохранены"); boot=await call("boot",{}); fillSettings(boot.config); updateHeaderButtons(boot.state); refreshModels();
-  });
+  $("#llmEngine").addEventListener("change", function(){ updateSettingsAvailability(); updateHeaderButtons(boot&&boot.state); });
+  function updateSttHint(){ const eng=$("#sttEngine").value; const names={gigaam:"GigaAM v4",whisper:"Whisper",parakeet:"Parakeet",vosk:"Vosk",cloud:"Облачный STT"}; const found=localModels.filter(m=>m.kind==="stt").map(m=>m.name); const el=$("#sttModelStatus"); if(el) el.textContent = eng==="cloud" ? "Используется облачный сервис." : (found.length ? "Найдено: "+found.join(", ") : names[eng]+": в папке моделей не найдена — нажмите «Скачать выбранную модель»."); updateSettingsAvailability(); }
+  async function saveSettings(){
+    const sttMode=currentMode("#sttInferenceToggle"); const llmMode=currentMode("#llmInferenceToggle");
+    const args={models_dir:$("#modelsDir").value,stt_inference_mode:sttMode,llm_inference_mode:llmMode,inference_mode:llmMode,llm_gpu_layers:parseInt($("#llmGpuLayers").value||"0",10),stt_engine:$("#sttEngine").value,stt_model_path:$("#sttModelPath").value,cloud_stt_url:$("#cloudSttUrl").value,cloud_stt_key:$("#cloudSttKey").value,cloud_stt_model:$("#cloudSttModel").value,llm_engine:$("#llmEngine").value,llm_model_path:$("#llmModelPath").value,llm_cloud_url:$("#llmCloudUrl").value,llm_cloud_key:$("#llmCloudKey").value,llm_cloud_model:$("#llmCloudModel").value,chunk_ms:parseInt($("#chunkMs").value||"8000",10),overlap_ms:parseInt($("#overlapMs").value||"800",10),vad_threshold:parseFloat($("#vadThreshold").value||"0.012"),ring_ms:parseInt($("#ringMs").value||"60000",10),tail_chars:parseInt($("#tailChars").value||"400",10),hotwords_enabled:$("#hotwordsEnabled").value==="true",llm_server_port:parseInt($("#llmServerPort").value||"8898",10),llm_idle_seconds:parseInt($("#llmIdleSeconds").value||"60",10),llm_ctx_size:parseInt($("#llmCtxSize").value||"8192",10),speaker_diarization:$("#speakerDiarization").checked,speaker_cluster_threshold:parseFloat($("#speakerThreshold").value||"0.75"),speaker_max_speakers:parseInt($("#speakerMax").value||"0",10),speaker_window_shift_ratio:parseFloat($("#speakerWindow").value||"0.15"),speaker_embedding_model:$("#speakerEmbeddingPath").value.trim(),speaker_segmentation_model:$("#speakerSegmentationPath").value.trim()};
+    const r=await call("save_config",args); if(!r.ok){ toast(r.error,true); return false; } toast("Настройки сохранены"); boot=await call("boot",{}); fillSettings(boot.config); updateHeaderButtons(boot.state); refreshModels(); return true;
+  }
+  $("#btnSaveSettings").addEventListener("click", async function(){ settingsDirty=false; const ok=await saveSettings(); if(!ok) settingsDirty=true; });
   async function choosePath(cmd,target){ const r=await call(cmd,{}); if(r&&r.ok&&r.path){ $(target).value=r.path; return r.path; } return null; }
   $("#btnPickModelsDir").addEventListener("click", async function(){ const p=await choosePath("pick_folder","#modelsDir"); if(p){ const r=await call("set_model_dir",{path:p}); if(r.ok){ toast(r.message||"Папка моделей изменена"); } else toast(r.error,true); refreshModels(); } });
   $("#btnApplyModelsDir").addEventListener("click", async function(){ const r=await call("set_model_dir",{path:$("#modelsDir").value}); if(r.ok){ toast(r.message||"Папка моделей изменена"); refreshModels(); } else toast(r.error,true); });
@@ -867,7 +942,7 @@ $("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#s
     const appRootEl=$("#appRoot"); appRootEl.textContent="КАТАЛОГ ПРОГРАММЫ: "+boot.app_root; appRootEl.title=boot.app_root;
     $("#dirsInfo").innerHTML="APP_ROOT: "+esc(boot.app_root)+"<br>config.toml: "+esc(boot.app_root)+"\\config.toml<br>prompts: "+esc(boot.app_root)+"\\prompts<br>logs: "+esc(boot.app_root)+"\\logs<br>экспорт: "+esc(cfg.exports_dir||"")+"<br>модели: "+esc(boot.models_dir||cfg.models_dir||"");
     const dev=await call("devices",{}); if(dev&&dev.mic){ const sel=$("#inputDevice"); dev.mic.forEach(function(d){ const o=document.createElement("option"); o.value=d.id; o.textContent=d.name||d.id; sel.appendChild(o); }); if(cfg.input_device) sel.value=cfg.input_device; }
-    const btns=$$("#inferenceToggle button"); const mode=cfg.inference_mode||"cpu"; btns.forEach(b=>b.classList.toggle("on",b.dataset.mode===mode));
+    updateModeLabels(); updateSettingsAvailability();
     await refreshState(); refreshModels(); await refreshBatch(); seedPrompts();
   }
   async function seedPrompts(){ await loadPrompts(); }
