@@ -33,10 +33,12 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
         "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
-        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { match engine::save_archive(&ctx.app_root, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
+        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { let mut title = str_arg(&args, "name"); if title.trim().is_empty() { title = str_arg(&args, "title"); } match engine::save_archive_with_title(&ctx.app_root, &title, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
         "archives_list" => match engine::list_archives(&ctx.app_root) { Ok(items) => json!({"ok":true,"items":items.into_iter().map(|(name,modified)| json!({"name":name,"modified":modified})).collect::<Vec<_>>()}), Err(e) => err(&e) },
         "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text,"refined":engine::read_archive_processed(&ctx.app_root,&name,"refined").unwrap_or_default(),"protocol":engine::read_archive_processed(&ctx.app_root,&name,"protocol").unwrap_or_default()}),Err(e)=>err(&e)} },
-        "clear" => { engine::clear_session(&ctx.session()); *ctx.active_archive.lock().unwrap()=String::new(); ok("Очищено") }
+        "archive_rename" => { let name=str_arg(&args,"name"); let title=str_arg(&args,"title"); match engine::rename_archive(&ctx.app_root, &name, &title) { Ok(new_name) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { *active = new_name.clone(); } drop(active); json!({"ok":true,"name":new_name,"message":"Транскрибация переименована"}) }, Err(e)=>err(&e) } },
+        "archive_delete" => { let name=str_arg(&args,"name"); match engine::delete_archive(&ctx.app_root, &name) { Ok(()) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { active.clear(); } drop(active); ok("Транскрибация удалена") }, Err(e)=>err(&e) } },
+        "clear" => { let s=ctx.session(); engine::stop_recording(&s); engine::clear_session(&s); *ctx.active_archive.lock().unwrap()=String::new(); ok("Очищено") },
         "save_config" => save_config(ctx, &args),
         "glossary_list" => json!({ "ok": true, "terms": ctx.session().glossary_snapshot().terms }),
         "glossary_add" => { let s = ctx.session(); let t = str_arg(&args, "term").trim().to_string(); let mut g = s.glossary_snapshot(); if !t.is_empty() && !g.terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) { g.terms.push(t); if let Err(e) = g.save(&ctx.app_root.join("glossary.txt")) { return err(&e); } *s.glossary.lock().unwrap() = g; } ok("добавлено") },
@@ -59,6 +61,7 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "set_llm_model" => set_llm_model(ctx, &args),
         "pick_folder" => pick_path(true),
         "pick_file" => pick_path(false),
+        "pick_save_file" => pick_save_file(&args),
         _ => err(&format!("Неизвестная команда: {cmd}")),
     }
 }
@@ -72,6 +75,22 @@ fn pick_path(folder: bool) -> Value {
     let dialog = rfd::FileDialog::new();
     let picked = if folder { dialog.pick_folder() } else { dialog.pick_file() };
     match picked {
+        Some(path) => json!({ "ok": true, "path": path.display().to_string() }),
+        None => json!({ "ok": true, "path": null }),
+    }
+}
+
+fn pick_save_file(args: &Value) -> Value {
+    let title = str_arg(args, "title");
+    let default_name = str_arg(args, "default_name");
+    let mut ext = str_arg(args, "extension").trim_start_matches('.').to_lowercase();
+    if ext.is_empty() { ext = "md".into(); }
+    let label = if ext == "txt" { "Текстовый файл (*.txt)" } else { "Markdown (*.md)" };
+    let mut dialog = rfd::FileDialog::new();
+    if !title.trim().is_empty() { dialog = dialog.set_title(&title); }
+    if !default_name.trim().is_empty() { dialog = dialog.set_file_name(&default_name); }
+    dialog = dialog.add_filter(label, &[ext.as_str()]);
+    match dialog.save_file() {
         Some(path) => json!({ "ok": true, "path": path.display().to_string() }),
         None => json!({ "ok": true, "path": null }),
     }
@@ -173,17 +192,36 @@ fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
 
 fn export(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let view = args.get("view").and_then(|x| x.as_str()).unwrap_or("raw").to_string();
-    let format = args.get("format").and_then(|x| x.as_str()).unwrap_or("md").to_string();
+    let mut format = args.get("format").and_then(|x| x.as_str()).unwrap_or("md").to_string().to_lowercase();
     let kind = args.get("kind").and_then(|x| x.as_str()).unwrap_or("transcript").to_string();
     let title = args.get("title").and_then(|x| x.as_str()).unwrap_or("Протокол встречи").to_string();
-    let body = args.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let mut body = args.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let path_arg = args.get("path").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let archive_arg = args.get("archive").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let s = ctx.session();
     let cfg = ctx.cfg.lock().unwrap().clone();
-    let body = if kind == "transcript" { crate::postprocess::full_transcript(&s, &view) } else { body };
+    if kind == "transcript" { body = crate::postprocess::full_transcript(&s, &view); }
+    if body.trim().is_empty() {
+        let target = if !archive_arg.trim().is_empty() { archive_arg.trim().to_string() } else { ctx.active_archive.lock().unwrap().clone() };
+        if !target.is_empty() {
+            body = if view == "raw" { crate::engine::read_archive(&ctx.app_root, &target).unwrap_or_default() } else { crate::engine::read_archive_processed(&ctx.app_root, &target, &view).unwrap_or_default() };
+        }
+    }
     if body.trim().is_empty() { return err("Нет данных для экспорта"); }
     let ts = crate::util::now_iso().replace(|c| c == ':' || c == 'T', "-");
-    let file = format!("{}_{}.{}", crate::export::safe_filename(&title), crate::export::safe_filename(&ts), format);
-    let path = cfg.exports_dir_path().join(file);
+    let path = if !path_arg.is_empty() {
+        let mut p = std::path::PathBuf::from(&path_arg);
+        match p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) {
+            Some(ext) if ext == "txt" => format = "txt".into(),
+            Some(ext) if ext == "md" => format = "md".into(),
+            None => { p.set_extension(&format); },
+            _ => { p.set_extension(&format); },
+        }
+        p
+    } else {
+        let file = format!("{}_{}.{}", crate::export::safe_filename(&title), crate::export::safe_filename(&ts), format);
+        cfg.exports_dir_path().join(file)
+    };
     let meta = format!("Дата: {} • Режим: {} • STT: {}", crate::util::now_iso(), view, cfg.stt_engine);
     match crate::export::export(&path, &title, &body, &meta, &format) {
         Ok(_) => json!({ "ok": true, "path": path.display().to_string() }),

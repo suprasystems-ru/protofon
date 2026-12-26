@@ -188,17 +188,104 @@ fn archive_name(name: &str) -> Result<&str, String> {
     Ok(file)
 }
 
-pub fn save_archive(root: &std::path::Path, text: &str) -> Result<std::path::PathBuf, String> {
+/// Превращает пользовательское название в безопасное имя файла (без пути и запрещённых символов).
+pub fn sanitize_archive_title(title: &str) -> String {
+    let mut t: String = title.trim().chars().map(|c| match c {
+        '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+        c if c.is_control() => '_',
+        c => c,
+    }).collect();
+    while t.ends_with('.') || t.ends_with(' ') { t.pop(); }
+    while t.starts_with(' ') { t.remove(0); }
+    let collapsed = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let low = collapsed.to_lowercase();
+    if low.contains(".refined") || low.contains(".protocol") {
+        t = collapsed.replace(".refined", "_refined").replace(".protocol", "_protocol");
+    } else { t = collapsed; }
+    let mut out = t.chars().take(96).collect::<String>().trim().trim_matches('.').to_string();
+    if out.to_lowercase().ends_with(".txt") { let n = out.len() - 4; out.truncate(n); }
+    out.trim().trim_matches('.').to_string()
+}
+
+fn write_archive_unique(root: &std::path::Path, title: Option<&str>, text: &str) -> Result<std::path::PathBuf, String> {
     let dir = archive_dir(root);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let stamp = crate::util::now_iso().replace(|c| c == ':' || c == 'T' || c == '.', "-");
-    let mut path = dir.join(format!("transcription-{stamp}.txt"));
+    let base = title.map(sanitize_archive_title).filter(|s| !s.is_empty());
+    let mut path = match base {
+        Some(base) => dir.join(format!("{base}.txt")),
+        None => {
+            let stamp = crate::util::now_iso().replace(|c| c == ':' || c == 'T' || c == '.', "-");
+            dir.join(format!("transcription-{stamp}.txt"))
+        }
+    };
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("transcription").to_string();
     let mut n = 1;
-    while path.exists() { path = dir.join(format!("transcription-{stamp}-{n}.txt")); n += 1; }
+    while path.exists() { path = dir.join(format!("{stem}-{n}.txt")); n += 1; }
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
     Ok(path)
+}
+
+pub fn save_archive(root: &std::path::Path, text: &str) -> Result<std::path::PathBuf, String> {
+    write_archive_unique(root, None, text)
+}
+
+/// Сохраняет архив под пользовательским названием (или под временным именем, если название пустое).
+pub fn save_archive_with_title(root: &std::path::Path, title: &str, text: &str) -> Result<std::path::PathBuf, String> {
+    let title = title.trim();
+    if title.is_empty() { save_archive(root, text) } else { write_archive_unique(root, Some(title), text) }
+}
+
+/// Переименовывает архив вместе с файлами refined/protocol. Возвращает новое имя файла.
+pub fn rename_archive(root: &std::path::Path, old_name: &str, new_title: &str) -> Result<String, String> {
+    let old_name = archive_name(old_name)?.to_string();
+    let dir = archive_dir(root);
+    if !dir.join(&old_name).is_file() { return Err("Транскрибация не найдена".into()); }
+    let base = sanitize_archive_title(new_title);
+    if base.is_empty() { return Err("Введите название транскрибации".into()); }
+    let new_name = format!("{base}.txt");
+    if new_name == old_name { return Ok(new_name); }
+    if dir.join(&new_name).exists() { return Err(format!("Транскрибация «{base}» уже существует")); }
+    let base_old = old_name.strip_suffix(".txt").unwrap_or(&old_name);
+    let base_new = new_name.strip_suffix(".txt").unwrap_or(&new_name);
+    let mut moved: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    let raw_from = dir.join(&old_name);
+    let raw_to = dir.join(&new_name);
+    std::fs::rename(&raw_from, &raw_to).map_err(|e| format!("Не удалось переименовать транскрибацию: {e}"))?;
+    moved.push((raw_from, raw_to));
+    for kind in ["refined", "protocol"] {
+        let from = dir.join(format!("{base_old}.{kind}.txt"));
+        let to = dir.join(format!("{base_new}.{kind}.txt"));
+        if from.exists() {
+            if to.exists() {
+                for (a, b) in moved.into_iter().rev() { let _ = std::fs::rename(b, a); }
+                return Err(format!("Файл «{base_new}.{kind}.txt» уже существует"));
+            }
+            if let Err(e) = std::fs::rename(&from, &to) {
+                for (a, b) in moved.into_iter().rev() { let _ = std::fs::rename(b, a); }
+                let _ = std::fs::rename(&to, &from);
+                return Err(format!("Не удалось переименовать файл {kind}: {e}"));
+            }
+            moved.push((from, to));
+        }
+    }
+    Ok(new_name)
+}
+
+/// Удаляет транскрибацию и её очищенный текст/протокол.
+pub fn delete_archive(root: &std::path::Path, name: &str) -> Result<(), String> {
+    let name = archive_name(name)?.to_string();
+    let dir = archive_dir(root);
+    let raw = dir.join(&name);
+    if !raw.is_file() { return Err("Транскрибация не найдена".into()); }
+    let base = name.strip_suffix(".txt").unwrap_or(&name);
+    let mut removed = 0usize;
+    for p in [raw, dir.join(format!("{base}.refined.txt")), dir.join(format!("{base}.protocol.txt"))] {
+        match std::fs::remove_file(&p) { Ok(()) => removed += 1, Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}, Err(e) => return Err(format!("Не удалось удалить {}: {e}", p.display())) }
+    }
+    if removed == 0 { return Err("Транскрибация не найдена".into()); }
+    Ok(())
 }
 
 pub fn list_archives(root: &std::path::Path) -> Result<Vec<(String, u64)>, String> {
@@ -438,6 +525,31 @@ mod tests {
         let name = saved.file_name().unwrap().to_string_lossy().to_string();
         assert_eq!(read_archive(&root, &name).unwrap(), "hello archive");
         assert_eq!(list_archives(&root).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn archive_named_rename_delete_round_trip() {
+        let root = std::env::temp_dir().join(format!("protofon-archive-rn-{}-{}", std::process::id(), crate::util::now_unix()));
+        let _ = std::fs::remove_dir_all(&root);
+        let saved = save_archive_with_title(&root, "Встреча 26.12", "raw text").expect("save named");
+        let name = saved.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(name, "Встреча 26.12.txt");
+        assert_eq!(read_archive(&root, &name).unwrap(), "raw text");
+        save_archive_processed(&root, &name, "refined", "clean text").unwrap();
+        save_archive_processed(&root, &name, "protocol", "protocol text").unwrap();
+        let renamed = rename_archive(&root, &name, "Итог: встреча/1").expect("rename");
+        assert_eq!(renamed, "Итог_ встреча_1.txt");
+        assert_eq!(read_archive(&root, &renamed).unwrap(), "raw text");
+        assert_eq!(read_archive_processed(&root, &renamed, "refined").unwrap(), "clean text");
+        assert_eq!(read_archive_processed(&root, &renamed, "protocol").unwrap(), "protocol text");
+        assert!(!archive_dir(&root).join(&name).exists());
+        let dup = save_archive_with_title(&root, "Дубль", "x").unwrap();
+        let dup_name = dup.file_name().unwrap().to_string_lossy().to_string();
+        assert!(rename_archive(&root, &renamed, &dup_name).is_err());
+        delete_archive(&root, &renamed).unwrap();
+        assert!(read_archive(&root, &renamed).is_err());
+        assert!(read_archive_processed(&root, &renamed, "protocol").is_none());
+        delete_archive(&root, &dup_name).unwrap();
         let _ = std::fs::remove_dir_all(root);
     }
     #[test]
