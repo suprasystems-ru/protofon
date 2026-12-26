@@ -1,3 +1,4 @@
+#![windows_subsystem = "windows"]
 //! PROTOFON v1.0 — локальный десктоп-транскрибатор и протоколёр встреч (русский язык).
 //! Zero-Leak Root: всё состояние внутри APP_ROOT.
 mod app_root;
