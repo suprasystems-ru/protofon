@@ -131,6 +131,7 @@ fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Sess
 
 fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let id = str_arg(args, "prompt_id");
+    let pre = ctx.session(); if pre.cfg.llm_engine != "cloud" { let status = crate::postprocess::llm_server_status(&pre); if status.state == "stopped" { return err("Сначала нажмите «Загрузить LLM»"); } }
     let view = args.get("view").and_then(|x| x.as_str()).unwrap_or("raw").to_string();
     let selection = args.get("selection").and_then(|x| x.as_str()).map(|s| s.to_string());
     let s = ctx.session();

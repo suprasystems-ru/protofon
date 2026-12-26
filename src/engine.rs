@@ -212,9 +212,6 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     if !session.stt_loaded.load(Ordering::Relaxed) { return Err("Сначала нажмите «Загрузить STT»".into()); }
     let mut phase = session.phase.lock().unwrap();
     if *phase == Phase::Recording { return Ok(()); }
-    // Предпрогрев LLM: запускаем llama-server и загружаем модель в память заранее,
-    // пока идёт запись (как в dsh-logosvoice). Ошибки не блокируют запись.
-    crate::postprocess::prewarm_llm(session);
     // Загружаем только STT.
     let mut stt_guard = session.stt.lock().unwrap();
     if stt_guard.is_none() { *stt_guard = Some(crate::stt::create(&session.cfg, &session.model_dir)); }
