@@ -14,6 +14,7 @@ mod logging;
 mod models;
 mod phonetic;
 mod postprocess;
+mod speakers;
 mod prompts;
 mod sanitizer;
 mod stt;

@@ -48,6 +48,7 @@ fn install(target: &Path) -> Result<(), String> {
     if !prompts.join("protocol.md").exists() { let _ = std::fs::write(prompts.join("protocol.md"), crate::DEFAULT_PROTOCOL); }
     if !target.join("glossary.txt").exists() { let _ = std::fs::write(target.join("glossary.txt"), ""); }
     if !target.join("glossary.json").exists() { let _ = std::fs::write(target.join("glossary.json"), "{\n  \"version\": 2\n}\n"); }
+    if !target.join("speakers.json").exists() { let _ = std::fs::write(target.join("speakers.json"), "{\n  \"slots\": []\n}\n"); }
     println!("Скопировано файлов: {copied}");
     Ok(())
 }

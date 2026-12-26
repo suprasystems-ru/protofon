@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::audio::{AudioSink, RingBuffer, TARGET_RATE};
 use crate::config::Config;
 use crate::glossary::{CompiledGlossary, Glossary, NormalizedText, Replacement};
+use crate::speakers::{SpeakerBook, SpeakerSlot};
 use crate::stt::{SttRequest, SttEngine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -24,7 +25,11 @@ pub struct Segment {
     pub replacements: Vec<Replacement>,
     pub status: String, // draft | final
     pub speaker: String,
+    #[serde(default = "default_speaker_id")]
+    pub speaker_id: String,
 }
+
+pub fn default_speaker_id() -> String { "SPEAKER_01".into() }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LiveState {
@@ -43,12 +48,15 @@ pub struct LiveState {
     pub elapsed_ms: u64,
     pub rms: f32,
     pub error: String,
+    #[serde(default)]
+    pub speakers: Vec<SpeakerSlot>,
 }
 
 pub struct Session {
     pub cfg: Config,
     pub glossary: Mutex<Glossary>,
     pub compiled_glossary: Mutex<CompiledGlossary>,
+    pub speaker_book: Mutex<SpeakerBook>,
     pub model_dir: std::path::PathBuf,
     pub app_root: std::path::PathBuf,
     pub sink: Arc<AudioSink>,
@@ -86,10 +94,12 @@ impl Session {
         let capacity = (cfg.ring_ms as usize / 1000) * TARGET_RATE as usize;
         let stt = crate::stt::create(&cfg, &model_dir);
         let compiled = glossary.compile();
+        let speaker_book = SpeakerBook::load_global(&app_root);
         Arc::new(Session {
             cfg,
             glossary: Mutex::new(glossary),
             compiled_glossary: Mutex::new(compiled),
+            speaker_book: Mutex::new(speaker_book),
             model_dir,
             app_root,
             sink: Arc::new(AudioSink::new(capacity)),
@@ -124,6 +134,13 @@ impl Session {
     }
     pub fn glossary_prompt_text(&self) -> String { self.glossary.lock().unwrap().to_glossary_text() }
     pub fn term_strings(&self) -> Vec<String> { self.glossary.lock().unwrap().term_strings() }
+    pub fn speaker_book_snapshot(&self) -> SpeakerBook { self.speaker_book.lock().unwrap().clone() }
+    pub fn speaker_display(&self, id: &str) -> String { self.speaker_book.lock().unwrap().display(id) }
+    pub fn set_speaker_book(&self, book: SpeakerBook) {
+        *self.speaker_book.lock().unwrap() = book.clone();
+        let mut segs = self.segments.lock().unwrap();
+        book.apply_to_segments(&mut segs);
+    }
 
     pub fn elapsed_ms(&self) -> u64 {
         let base = self.paused_elapsed_ms.lock().unwrap().clone();
@@ -133,7 +150,9 @@ impl Session {
 
     pub fn state(&self) -> LiveState {
         let phase = *self.phase.lock().unwrap();
-        let segments = self.segments.lock().unwrap().clone();
+        let mut segments = self.segments.lock().unwrap().clone();
+        let book = self.speaker_book.lock().unwrap().clone();
+        book.apply_to_segments(&mut segments);
         let draft = self.draft_text.lock().unwrap().clone();
         let (buffer_ms, buffer_capacity_ms) = {
             let ring = self.sink.ring.lock().unwrap();
@@ -155,6 +174,7 @@ impl Session {
             elapsed_ms: if phase == Phase::Recording { self.elapsed_ms() } else { *self.paused_elapsed_ms.lock().unwrap() },
             rms: self.sink.rms(),
             error: { let e = self.last_error.lock().unwrap().clone(); let ae = self.sink.error_text(); if !ae.is_empty() { ae } else { e } },
+            speakers: book.slots,
         }
     }
 }
@@ -286,6 +306,14 @@ pub fn rename_archive(root: &std::path::Path, old_name: &str, new_title: &str) -
             moved.push((from, to));
         }
     }
+    let side_from = dir.join(format!("{old_name}.speakers.json"));
+    let side_to = dir.join(format!("{new_name}.speakers.json"));
+    if side_from.exists() {
+        if let Err(e) = std::fs::rename(&side_from, &side_to) {
+            for (a, b) in moved.into_iter().rev() { let _ = std::fs::rename(b, a); }
+            return Err(format!("Не удалось переименовать сайдкар спикеров: {e}"));
+        }
+    }
     Ok(new_name)
 }
 
@@ -297,7 +325,7 @@ pub fn delete_archive(root: &std::path::Path, name: &str) -> Result<(), String> 
     if !raw.is_file() { return Err("Транскрибация не найдена".into()); }
     let base = name.strip_suffix(".txt").unwrap_or(&name);
     let mut removed = 0usize;
-    for p in [raw, dir.join(format!("{base}.refined.txt")), dir.join(format!("{base}.protocol.txt"))] {
+    for p in [raw, dir.join(format!("{base}.refined.txt")), dir.join(format!("{base}.protocol.txt")), dir.join(format!("{name}.speakers.json"))] {
         match std::fs::remove_file(&p) { Ok(()) => removed += 1, Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}, Err(e) => return Err(format!("Не удалось удалить {}: {e}", p.display())) }
     }
     if removed == 0 { return Err("Транскрибация не найдена".into()); }
@@ -503,7 +531,9 @@ fn process_chunk(session: &Arc<Session>, chunk: &[f32], start_sample: u64, end_s
             let normalized = session.normalize_text(&raw);
             let mut segs = session.segments.lock().unwrap();
             let id = session.next_id.fetch_add(1, Ordering::Relaxed);
-            let seg = Segment { id, start_ms, end_ms, raw: raw.clone(), refined: normalized.text, replacements: normalized.replacements, status: "final".into(), speaker: "Спикер 1".into() };
+            let speaker_id = "SPEAKER_01".to_string();
+            let speaker = session.speaker_display(&speaker_id);
+            let seg = Segment { id, start_ms, end_ms, raw: raw.clone(), refined: normalized.text, replacements: normalized.replacements, status: "final".into(), speaker, speaker_id };
             segs.push(seg);
             let mut c = session.commit.lock().unwrap();
             c.tail = take_tail(&format!("{} {}", c.tail, raw), session.cfg.tail_chars);
@@ -539,7 +569,7 @@ mod tests {
             let mut segs = s.segments.lock().unwrap();
             segs.push(Segment {
                 id: 1, start_ms: 0, end_ms: 1000, raw: raw.clone(), refined: n.text.clone(),
-                replacements: n.replacements.clone(), status: "final".into(), speaker: "Спикер 1".into(),
+                replacements: n.replacements.clone(), status: "final".into(), speaker: "Спикер 1".into(), speaker_id: "SPEAKER_01".into(),
             });
         }
         let raw_view = crate::postprocess::full_transcript(&s, "raw");
@@ -550,6 +580,20 @@ mod tests {
         assert_eq!(s.segments.lock().unwrap()[0].raw, raw);
         assert!(!n.replacements.is_empty());
         assert_eq!(crate::phonetic::render_with_replacements(&raw, &n.replacements), n.text);
+    }
+
+    #[test]
+    fn v3_speaker_names_apply_to_existing_segments() {
+        let s = Session::new(Config::default(), Glossary::default(), std::path::PathBuf::from("."), std::path::PathBuf::from("."));
+        {
+            let mut segs = s.segments.lock().unwrap();
+            segs.push(Segment { id: 1, start_ms: 0, end_ms: 1000, raw: "привет".into(), refined: "привет".into(), replacements: vec![], status: "final".into(), speaker: "Спикер 1".into(), speaker_id: "SPEAKER_01".into() });
+        }
+        let mut book = crate::speakers::SpeakerBook::with_default_slots();
+        book.rename("SPEAKER_01", "Иван");
+        s.set_speaker_book(book);
+        assert_eq!(s.segments.lock().unwrap()[0].speaker, "Иван");
+        assert_eq!(s.state().segments[0].speaker, "Иван");
     }
 
     #[test]

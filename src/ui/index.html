@@ -123,6 +123,10 @@
   <section class="content">
     <div class="view active" id="view-record">
       <h2 class="page-title">Транскрибация<small>потоковое распознавание речи · исходный текст · обработка LLM</small></h2>
+      <div class="panel" id="speakerPanelRecord">
+        <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры:</b><div class="row" id="speakerSlotsRecord" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerRecord" title="Добавить слот спикера">＋ слот</button></div>
+        <div class="hint">Задайте имена слотов до или во время записи — они применятся ко всем репликам с этим speaker_id и сохранятся в speakers.json.</div>
+      </div>
       <div class="panel">
         <div class="toolbar">
           <button class="primary" id="btnStart">▶ Начать запись</button>
@@ -160,6 +164,10 @@
       <div class="split" style="flex:1;min-height:0;">
         <div class="panel scroll" style="width:290px;flex:0 0 290px;"><h3>Список</h3><div id="archivesList"></div></div>
         <div class="col">
+          <div class="panel" id="speakerPanelArchive" style="display:none;">
+            <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры архива:</b><div class="row" id="speakerSlotsArchive" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerArchive" title="Добавить слот спикера">＋ слот</button></div>
+            <div class="hint">Имена хранятся в сайдкаре архива и не влияют на другие транскрибации.</div>
+          </div>
           <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine">✦ Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol">📋 Составить протокол встречи</button><button class="ghost small" id="btnArchiveRename" disabled>✎ Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled>🗑 Удалить</button><button class="ghost small" id="btnArchiveExport" disabled>↓ Выгрузить</button></div></div>
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
@@ -278,6 +286,7 @@
   let localModels = [];
   let archiveName = "";
   let archiveData = null;
+  let archiveSpeakers = [];
   let archiveView = "raw";
   let currentArchiveName = "";
   let pendingName = "";
@@ -374,6 +383,43 @@
       });
     });
   }
+  function speakerDefault(id){ const m=/SPEAKER_(\d+)/.exec(String(id||"")); return "Спикер "+(m?parseInt(m[1],10):1); }
+  function renderSpeakerSlots(box, slots, archive){
+    if(!box) return;
+    const sig=(archive||"")+"|"+JSON.stringify(slots||[]);
+    if(box.dataset.sig===sig) return;
+    box.dataset.sig=sig;
+    box.innerHTML=(slots||[]).map(function(s){
+      const id=s.id||"";
+      return '<label style="display:flex;align-items:center;gap:4px;font-size:11px;margin:0;">'
+        +'<span class="badge" title="'+esc(id)+'">'+esc(speakerDefault(id))+'</span>'
+        +'<input type="text" data-sp-id="'+esc(id)+'" value="'+esc(s.name||"")+'" placeholder="'+esc(speakerDefault(id))+'" style="width:112px;" />'
+        +'</label>';
+    }).join("");
+    box.querySelectorAll("[data-sp-id]").forEach(function(inp){
+      inp.addEventListener("change", async function(){
+        const r=await call("speakers_rename",{id:inp.dataset.spId,name:inp.value,archive:archive||""});
+        if(!r.ok){ toast(r.error,true); return; }
+        if(archive){ archiveSpeakers=r.speakers||[]; await openArchive(archive); }
+        else if(boot&&boot.state){ boot.state.speakers=r.speakers||[]; }
+        box.dataset.sig=""; renderSpeakerPanels(); renderRecord(); toast("Имя спикера сохранено");
+      });
+    });
+  }
+  function renderSpeakerPanels(){
+    const recSlots=(boot&&boot.state&&boot.state.speakers)||[];
+    renderSpeakerSlots($("#speakerSlotsRecord"), recSlots, "");
+    const panel=$("#speakerPanelArchive");
+    if(archiveData){ if(panel) panel.style.display=""; renderSpeakerSlots($("#speakerSlotsArchive"), archiveSpeakers, archiveName); }
+    else if(panel){ panel.style.display="none"; }
+  }
+  async function addSpeakerSlot(archive){
+    const r=await call("speakers_add_slot",{archive:archive||""});
+    if(!r.ok){ toast(r.error,true); return; }
+    if(archive){ archiveSpeakers=r.speakers||[]; await openArchive(archive); }
+    else if(boot&&boot.state){ boot.state.speakers=r.speakers||[]; }
+    renderSpeakerPanels(); toast("Слот спикера добавлен");
+  }
   function renderRecord(){
     const box=$("#transcript"); if(!box) return;
     const st=boot&&boot.state; const segs=(st&&st.segments)||[];
@@ -410,6 +456,7 @@
     if(!st) return;
     boot.state=st;
     setPhase(st.phase); updateHeaderButtons(st);
+    renderSpeakerPanels();
     if($("#view-record").classList.contains("active")) renderRecord();
     $("#sbTime").textContent=fmtMs(st.elapsed_ms);
     $("#sbRam").textContent=(st.ram_mb||0).toFixed(0)+" МБ";
@@ -541,6 +588,7 @@
   async function openArchive(name){
     const r=await call("archive_read",{name:name}); if(!r.ok){ toast(r.error,true); return; }
     archiveName=name; archiveData={raw:r.text||"",refined:r.refined||"",protocol:r.protocol||""}; archiveView="raw";
+    const sp=await call("speakers_list",{archive:name}); archiveSpeakers=(sp&&sp.speakers)||[];
     $("#archiveTitle").textContent=displayTitle(name);
     $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw"));
     renderArchive(); updateArchiveButtons();
@@ -651,6 +699,8 @@
   });
   $("#btnReapplyGlossary").addEventListener("click", reapplyGlossary);
   $("#btnReapplyGlossaryRecord").addEventListener("click", reapplyGlossary);
+  $("#btnAddSpeakerRecord").addEventListener("click", function(){ addSpeakerSlot(""); });
+  $("#btnAddSpeakerArchive").addEventListener("click", function(){ if(!archiveData){ toast("Выберите транскрибацию",true); return; } addSpeakerSlot(archiveName); });
   $("#btnTestGlossary").addEventListener("click", async function(){
     const text=$("#sandboxText").value;
     const r=await call("glossary_test",{text:text});

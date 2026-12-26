@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::engine::{self, Phase, Session};
 use crate::config::Config;
 use crate::glossary::Glossary;
+use crate::speakers::SpeakerBook;
 
 pub struct Ctx {
     pub shutdown: std::sync::atomic::AtomicBool,
@@ -34,7 +35,7 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
         "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
-        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { let mut title = str_arg(&args, "name"); if title.trim().is_empty() { title = str_arg(&args, "title"); } match engine::save_archive_with_title(&ctx.app_root, &title, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
+        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { let mut title = str_arg(&args, "name"); if title.trim().is_empty() { title = str_arg(&args, "title"); } match engine::save_archive_with_title(&ctx.app_root, &title, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); let _ = s.speaker_book_snapshot().save_archive(&path); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
         "archives_list" => match engine::list_archives(&ctx.app_root) { Ok(items) => json!({"ok":true,"items":items.into_iter().map(|(name,modified)| json!({"name":name,"modified":modified})).collect::<Vec<_>>()}), Err(e) => err(&e) },
         "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text,"refined":engine::read_archive_processed(&ctx.app_root,&name,"refined").unwrap_or_default(),"protocol":engine::read_archive_processed(&ctx.app_root,&name,"protocol").unwrap_or_default()}),Err(e)=>err(&e)} },
         "archive_rename" => { let name=str_arg(&args,"name"); let title=str_arg(&args,"title"); match engine::rename_archive(&ctx.app_root, &name, &title) { Ok(new_name) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { *active = new_name.clone(); } drop(active); json!({"ok":true,"name":new_name,"message":"Транскрибация переименована"}) }, Err(e)=>err(&e) } },
@@ -144,6 +145,61 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
             let seg = seg.clone();
             json!({ "ok": true, "segment": seg, "message": "Замена отменена" })
         },
+        "speakers_list" => {
+            let archive = str_arg(&args, "archive");
+            let book = if archive.trim().is_empty() {
+                ctx.session().speaker_book_snapshot()
+            } else {
+                let path = engine::archive_dir(&ctx.app_root).join(archive.trim());
+                SpeakerBook::load_archive(&path).unwrap_or_else(SpeakerBook::with_default_slots)
+            };
+            json!({ "ok": true, "speakers": book.slots })
+        },
+        "speakers_rename" => {
+            let s = ctx.session();
+            let id = str_arg(&args, "id");
+            let name = str_arg(&args, "name");
+            let archive = str_arg(&args, "archive");
+            if id.trim().is_empty() { return err("Не указан слот спикера"); }
+            if archive.trim().is_empty() {
+                let mut book = s.speaker_book_snapshot();
+                let old = book.display(&id);
+                book.rename(&id, &name);
+                if let Err(e) = book.save_global(&ctx.app_root) { return err(&e); }
+                s.set_speaker_book(book.clone());
+                json!({ "ok": true, "speakers": book.slots, "old": old, "name": book.display(&id) })
+            } else {
+                let a = archive.trim();
+                if let Err(e) = engine::read_archive(&ctx.app_root, a) { return err(&e); }
+                let path = engine::archive_dir(&ctx.app_root).join(a);
+                let mut book = SpeakerBook::load_archive(&path).unwrap_or_else(SpeakerBook::with_default_slots);
+                let old = book.display(&id);
+                book.rename(&id, &name);
+                let new = book.display(&id);
+                if let Err(e) = book.save_archive(&path) { return err(&e); }
+                rewrite_archive_speaker(&ctx.app_root, a, &old, &new, &path);
+                json!({ "ok": true, "speakers": book.slots, "old": old, "name": new })
+            }
+        },
+        "speakers_add_slot" => {
+            let archive = str_arg(&args, "archive");
+            let s = ctx.session();
+            if archive.trim().is_empty() {
+                let mut book = s.speaker_book_snapshot();
+                let id = book.add_slot();
+                if let Err(e) = book.save_global(&ctx.app_root) { return err(&e); }
+                s.set_speaker_book(book.clone());
+                json!({ "ok": true, "id": id, "speakers": book.slots })
+            } else {
+                let a = archive.trim();
+                if let Err(e) = engine::read_archive(&ctx.app_root, a) { return err(&e); }
+                let path = engine::archive_dir(&ctx.app_root).join(a);
+                let mut book = SpeakerBook::load_archive(&path).unwrap_or_else(SpeakerBook::with_default_slots);
+                let id = book.add_slot();
+                if let Err(e) = book.save_archive(&path) { return err(&e); }
+                json!({ "ok": true, "id": id, "speakers": book.slots })
+            }
+        },
         "prompts_list" => json!({ "ok": true, "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")) }),
         "prompt_save" => { let t: crate::prompts::PromptTemplate = serde_json::from_value(args.clone()).unwrap_or(crate::prompts::PromptTemplate { id: String::new(), name: String::new(), body: String::new(), builtin: false }); if t.id.is_empty() { return err("Пустой id шаблона"); } match crate::prompts::save(&ctx.app_root.join("prompts"), &t) { Ok(_) => ok("сохранено"), Err(e) => err(&e) } }
         "prompt_reset" => { let id = str_arg(&args, "id"); match crate::prompts::reset_default(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("Шаблон возвращён к умолчанию"), Err(e) => err(&e) } },
@@ -182,6 +238,22 @@ fn persist_glossary(ctx: &Arc<Ctx>, s: &Arc<Session>, g: Glossary, msg: &str) ->
     if let Err(e) = g.save(&ctx.app_root) { return err(&e); }
     s.set_glossary(g);
     ok(msg)
+}
+
+fn rewrite_archive_speaker(root: &std::path::Path, name: &str, old: &str, new: &str, path: &std::path::Path) {
+    if old.trim().is_empty() || old == new { return; }
+    let from = format!("] {old}: ");
+    let to = format!("] {new}: ");
+    if let Ok(text) = std::fs::read_to_string(path) {
+        let updated = text.replace(&from, &to);
+        if updated != text { let _ = std::fs::write(path, updated); }
+    }
+    for kind in ["refined", "protocol"] {
+        if let Some(text) = engine::read_archive_processed(root, name, kind) {
+            let updated = text.replace(&from, &to);
+            if updated != text { let _ = engine::save_archive_processed(root, name, kind, &updated); }
+        }
+    }
 }
 
 fn pick_path(folder: bool) -> Value {
