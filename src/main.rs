@@ -88,13 +88,49 @@ fn main() {
     // Ждём сигнала от UI (pagehide -> /api window_closed): окно может быть открыто
     // как новым процессом браузера, так и существующим (--app в общем профиле).
     log.info("Ожидание сигнала завершения от UI");
-    while !ctx.shutdown.load(std::sync::atomic::Ordering::SeqCst) {
+    let start = std::time::Instant::now();
+    let mut seen = false;
+    let mut missing_since: Option<std::time::Instant> = None;
+    loop {
+        if ctx.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
+        let has_window = find_protofon_window();
+        if has_window { seen = true; missing_since = None; }
+        else if seen {
+            let since = *missing_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed().as_secs() >= 8 { log.info("Окно приложения закрыто (watchdog), завершение"); break; }
+        } else if start.elapsed().as_secs() >= 25 {
+            log.info("Окно приложения не появилось, завершение"); break;
+        }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let _ = child.kill();
+    let _ = llm_server::stop();
     log.info("Окно закрыто, завершение");
 }
 
+fn find_protofon_window() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FOUND: AtomicBool = AtomicBool::new(false);
+    #[link(name = "user32", kind = "raw-dylib")]
+    extern "system" {
+        fn EnumWindows(cb: extern "system" fn(*mut core::ffi::c_void, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowTextW(hwnd: *mut core::ffi::c_void, buf: *mut u16, max: i32) -> i32;
+        fn IsWindowVisible(hwnd: *mut core::ffi::c_void) -> i32;
+    }
+    extern "system" fn callback(hwnd: *mut core::ffi::c_void, _lparam: isize) -> i32 {
+        if unsafe { IsWindowVisible(hwnd) } == 0 { return 1; }
+        let mut buf = [0u16; 512];
+        let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if n > 0 {
+            let title = String::from_utf16_lossy(&buf[..n as usize]);
+            if title.to_uppercase().contains("PROTOFON") { FOUND.store(true, Ordering::SeqCst); return 0; }
+        }
+        1
+    }
+    FOUND.store(false, Ordering::SeqCst);
+    unsafe { EnumWindows(callback, 0); }
+    FOUND.load(Ordering::SeqCst)
+}
 fn browser_args(url: &str, profile: &std::path::Path) -> Vec<String> {
     vec![
         format!("--app={url}"),
