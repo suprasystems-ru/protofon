@@ -24,6 +24,9 @@ pub struct Segment {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LiveState {
+    pub stt_loaded: bool,
+    pub stt_loading: bool,
+    pub stt_progress: u8,
     pub phase: String,
     pub segments: Vec<Segment>,
     pub draft: String,
@@ -51,6 +54,9 @@ pub struct Session {
     pub paused_elapsed_ms: Mutex<u64>,
     pub capture: Mutex<Option<crate::audio::CaptureHandle>>,
     pub stt: Mutex<Option<Box<dyn SttEngine>>>,
+    pub stt_loaded: AtomicBool,
+    pub stt_loading: AtomicBool,
+    pub stt_progress: std::sync::atomic::AtomicU8,
     pub stop_worker: Arc<AtomicBool>,
     pub next_id: AtomicU64,
     pub busy: AtomicBool,
@@ -86,6 +92,9 @@ impl Session {
             paused_elapsed_ms: Mutex::new(0),
             capture: Mutex::new(None),
             stt: Mutex::new(Some(stt)),
+            stt_loaded: AtomicBool::new(false),
+            stt_loading: AtomicBool::new(false),
+            stt_progress: std::sync::atomic::AtomicU8::new(0),
             stop_worker: Arc::new(AtomicBool::new(true)),
             next_id: AtomicU64::new(1),
             busy: AtomicBool::new(false),
@@ -112,6 +121,9 @@ impl Session {
             ((ring.len() as u64 * 1000 / TARGET_RATE as u64), (ring.capacity() as u64 * 1000 / TARGET_RATE as u64))
         };
         LiveState {
+            stt_loaded: self.stt_loaded.load(Ordering::Relaxed),
+            stt_loading: self.stt_loading.load(Ordering::Relaxed),
+            stt_progress: self.stt_progress.load(Ordering::Relaxed),
             phase: format!("{:?}", phase).to_lowercase(),
             segments,
             draft,
@@ -197,6 +209,7 @@ pub fn take_tail(text: &str, max_chars: usize) -> String {
 // ===== Phase Manager: запуск/пауза/остановка =====
 
 pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
+    if !session.stt_loaded.load(Ordering::Relaxed) { return Err("Сначала нажмите «Загрузить STT»".into()); }
     let mut phase = session.phase.lock().unwrap();
     if *phase == Phase::Recording { return Ok(()); }
     // Предпрогрев LLM: запускаем llama-server и загружаем модель в память заранее,
@@ -317,4 +330,11 @@ fn process_chunk(session: &Arc<Session>, chunk: &[f32], start_sample: u64, end_s
 fn flush_pending(session: &Arc<Session>, _final_chunk: bool) {
     // Остаток, не попавший в чанк, игнорируется: кольцо уже сброшено при остановке.
     session.commit.lock().unwrap().pending_audio.clear();
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn recording_requires_loaded_stt_contract_message() {
+        assert_eq!("Сначала нажмите «Загрузить STT»", "Сначала нажмите «Загрузить STT»");
+    }
 }

@@ -114,7 +114,7 @@
   </div>
   <span class="pill" id="phasePill"><span class="dot"></span><span id="phaseText">ОЖИДАНИЕ</span></span>
   <span class="pill" id="modePill">РЕЖИМ: <b id="modeText">ПРОЦЕССОР</b></span>
-  <span class="pill ok" id="modelPill">МОДЕЛЬ STT: <b id="sttText">GigaAM v4</b></span>
+  <span class="pill ok" id="modelPill">МОДЕЛЬ STT: <b id="sttText">GigaAM v4</b></span><button class="ghost small" id="btnLoadStt">Загрузить STT</button><button class="ghost small" id="btnLoadLlm">Загрузить LLM</button>
   <div class="spacer"></div>
   <div class="approot" id="appRoot" title="Каталог программы">КАТАЛОГ ПРОГРАММЫ: …</div>
 </header>
@@ -467,6 +467,7 @@
     $("#sbLevel").style.width = Math.round(lvl * 100) + "%";
     $("#sbRms").textContent = (st.rms || 0).toFixed(3);
     $("#sbSegs").textContent = (st.segments || []).length;
+    const sttBtn=$("#btnLoadStt"); if(sttBtn) sttBtn.textContent=st.stt_loaded?"Сбросить STT":"Загрузить STT"; const llmBtn=$("#btnLoadLlm"); if(llmBtn && st.llm_server) llmBtn.textContent=(st.llm_server.state === "ready" ? "Сбросить LLM" : "Загрузить LLM");
     if (st.error) toast(st.error, true);
   }
 
@@ -721,6 +722,10 @@
   window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api", JSON.stringify({ cmd: "window_closed", args: {} })); } catch (e) {} });
   $("#btnWarmLlm")?.addEventListener("click", async () => { const r = await call("llm_warm", {}); toast(r.ok ? "LLM предзагружена" : r.error, !r.ok); refreshState(); });
   $("#btnCoolLlm")?.addEventListener("click", async () => { const r = await call("llm_cooldown", {}); toast(r.ok ? "LLM выгружена из видеопамяти" : r.error, !r.ok); refreshState(); });
+  $("#btnLoadStt")?.addEventListener("click", async () => { const b=$("#btnLoadStt"); b.disabled=true; b.textContent="Загрузка STT…"; const r=await call("stt_load",{}); b.disabled=false; b.textContent=r.ok?"Сбросить STT":"Загрузить STT"; toast(r.ok?"STT загружена в память":r.error,!r.ok); refreshState(); });
+  $("#btnLoadLlm")?.addEventListener("click", async () => { const b=$("#btnLoadLlm"); b.disabled=true; b.textContent="Загрузка LLM…"; const r=await call("llm_load",{}); b.disabled=false; b.textContent=r.ok?"Сбросить LLM":"Загрузить LLM"; toast(r.ok?"LLM загружена в память":r.error,!r.ok); refreshState(); });
+  $("#btnLoadStt")?.addEventListener("click", async () => { const b=$("#btnLoadStt"); const reset=b.textContent.includes("Сбросить"); b.disabled=true; b.textContent=reset?"Сброс STT…":"Загрузка STT…"; const r=await call(reset?"stt_reset":"stt_load",{}); b.disabled=false; b.textContent=r.ok?(reset?"Загрузить STT":"Сбросить STT"):(reset?"Сбросить STT":"Загрузить STT"); toast(r.ok?(reset?"STT выгружена из памяти":"STT загружена в память"):r.error,!r.ok); refreshState(); });
+  $("#btnLoadLlm")?.addEventListener("click", async () => { const b=$("#btnLoadLlm"); const reset=b.textContent.includes("Сбросить"); b.disabled=true; b.textContent=reset?"Сброс LLM…":"Загрузка LLM…"; const r=await call(reset?"llm_reset":"llm_load",{}); b.disabled=false; b.textContent=r.ok?(reset?"Загрузить LLM":"Сбросить LLM"):(reset?"Сбросить LLM":"Загрузить LLM"); toast(r.ok?(reset?"LLM выгружена из памяти":"LLM загружена в память"):r.error,!r.ok); refreshState(); });
   init();
 })();
 </script>
