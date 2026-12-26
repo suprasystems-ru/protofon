@@ -40,8 +40,8 @@
   nav.side .item.active .ic{color:var(--accent-amber);}
   nav.side .group-label{padding:14px 16px 4px;font-family:var(--font-mono);font-size:10px;letter-spacing:1.5px;color:var(--text-muted);text-transform:uppercase;}
   section.content{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;}
-  .view{display:none;flex:1;min-height:0;overflow:auto;padding:16px 18px;}
-  .view.active{display:flex;flex-direction:column;gap:12px;}
+  .view{display:none;min-height:0;overflow:auto;padding:12px 14px;}
+  .view.active{display:flex;flex-direction:column;gap:8px;}
   h2.page-title{margin:0;font-size:18px;font-weight:600;letter-spacing:.2px;}
   h2.page-title small{display:block;font-family:var(--font-mono);font-size:10.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--text-muted);margin-top:4px;font-weight:400;}
   .panel{background:var(--bg-panel);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:12px 14px;}
@@ -240,77 +240,7 @@
         </div>
         <div class="col">
           <div class="panel" style="display:flex;flex-direction:column;gap:8px;min-height:0;flex:1;">
-            <h3 id="promptEditorTitle">Редактор шаблона</h3>
-            <label class="f"><span>Название</span><input type="text" id="promptName" /></label>
-            <textarea id="promptBody" class="scroll" style="flex:1;min-height:240px;"></textarea>
-            <div class="row">
-              <button class="primary" id="btnSavePrompt">💾 Сохранить</button>
-              <button class="danger" id="btnDeletePrompt">Удалить</button>
-              <span class="hint">Встроенные шаблоны можно редактировать, но не удалять.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===================== МОДЕЛИ ===================== -->
-    <div class="view" id="view-models">
-      <h2 class="page-title">Модели<small>внешние веса не входят в дистрибутив · папка моделей · своя модель</small></h2>
-      <div class="panel">
-        <div class="row">
-          <label class="f" style="flex:1;"><span>Папка моделей (скачивание / поиск)</span><input type="text" id="modelsDir" /></label>
-          <button id="btnPickModelsDir" class="ghost">Выбрать папку…</button>
-          <button id="btnApplyModelsDir">Применить</button>
-          <button class="ghost" id="btnRefreshModels">⟳ Обновить список</button>
-        </div>
-        <div class="hint" style="margin-top:8px;">Единственное исключение из правила «ничего вне папки программы»: модели можно хранить в любой внешней папке (например, E:\Модели\). Своя модель — укажите путь к уже имеющейся папке или файлу модели в карточке модели.</div>
-      </div>
-      <div class="split" style="flex:1;min-height:0;">
-        <div class="col">
-          <div class="panel scroll" style="flex:1;min-height:0;">
-            <h3>Доступные модели для скачивания</h3>
-            <div id="modelsCatalog"></div>
-          </div>
-        </div>
-        <div class="col">
-          <div class="panel scroll" style="flex:1;min-height:0;">
-            <h3>Найдено в папке моделей</h3>
-            <div id="modelsLocal"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===================== НАСТРОЙКИ ===================== -->
-    <div class="view" id="view-settings">
-      <h2 class="page-title">Настройки<small>режим вычислений · STT · LLM · звук</small></h2>
-      <div class="split" style="flex:1;min-height:0;">
-        <div class="col scroll">
-          <div class="panel">
-            <h3>Режим инференса</h3>
-            <div class="radio-row" id="inferenceToggle">
-              <button data-mode="gpu">ВИДЕОКАРТА</button>
-              <button data-mode="cpu">ПРОЦЕССОР</button>
-              <button data-mode="hybrid">ГИБРИД</button>
-            </div>
-            <label class="f" style="margin-top:10px;"><span>Слоёв LLM на видеокарту (0 — только процессор, 999 — все слои)</span><input type="number" id="llmGpuLayers" min="0" max="999" value="0" /></label>
-          </div>
-          <div class="panel">
-            <h3>STT (распознавание речи)</h3>
-            <label class="f"><span>Движок</span>
-              <select id="sttEngine">
-                <option value="gigaam">GigaAM v4</option>
-                <option value="whisper">Whisper</option>
-                <option value="parakeet">Parakeet</option>
-                <option value="vosk">Vosk</option>
-                <option value="cloud">Облачный STT</option>
-              </select>
-            </label>
-            <label class="f"><span>Путь к своей папке или файлу модели STT (пусто — искать в папке моделей)</span><div class="row"><input type="text" id="sttModelPath" style="flex:1" /><button type="button" class="ghost" id="btnPickSttModel">Выбрать…</button></div></label>
-            <label class="f"><span>Модель Whisper</span>
-              <select id="whisperModel"><option value="small">малая</option><option value="medium">средняя</option><option value="large">большая</option></select>
-            </label>
-            <div class="row" style="margin-top:8px;">
+            <h3 id="promptEditorTitle">Редактор шаблона</h3>`r`n<div class="row" style="margin-top:8px;">
               <label class="f"><span>Адрес облачного STT</span><input type="text" id="cloudSttUrl" /></label>
               <label class="f"><span>Ключ доступа</span><input type="password" id="cloudSttKey" /></label>
               <label class="f"><span>Модель</span><input type="text" id="cloudSttModel" /></label>
@@ -456,7 +386,7 @@
     $("#sbPhase").textContent = ({idle:"ожидание", recording:"идёт запись", paused:"пауза", postprocessing:"обработка LLM"})[p] || label.toLowerCase();
     $("#btnStart").disabled = p === "recording";
     $("#btnPause").disabled = p !== "recording";
-    $("#btnResume").disabled = p !== "paused";
+    const resumeBtn=$("#btnResume"); if(resumeBtn) resumeBtn.disabled = p !== "paused";
     $("#btnStop").disabled = !(p === "recording" || p === "paused");
   }
 
@@ -748,3 +678,28 @@
     $("#chunkMs").value = cfg.chunk_ms || 8000;
     $("#overlapMs").value = cfg.overlap_ms || 800;
     $("#modeText").textContent = ({gpu:"ВИДЕОКАРТА", cpu:"ПРОЦЕССОР", hybrid:"ГИБРИД"})[cfg.inference_mode || "cpu"] || (cfg.inference_mode || "cpu").toUpperCase();
+    $("#sttText").textContent = ({gigaam:"GigaAM v4", whisper:"Whisper", parakeet:"Parakeet", vosk:"Vosk", cloud:"Облачный STT"})[cfg.stt_engine || "gigaam"] || (cfg.stt_engine || "gigaam");
+    $("#modelsDir").value = cfg.models_dir || "";
+    const postSel = $("#postPrompt");
+    postSel.innerHTML = prompts.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>").join("");
+    renderPrompts();
+    renderTerms();
+    applyState(boot.state);
+    $("#dirsInfo").innerHTML =
+      "APP_ROOT: " + esc(boot.app_root) + "<br>config.toml: " + esc(boot.app_root) + "\\config.toml<br>glossary.txt: " + esc(boot.app_root) + "\\glossary.txt<br>prompts: " + esc(boot.app_root) + "\\prompts<br>cache: " + esc(boot.app_root) + "\\cache<br>tmp: " + esc(boot.app_root) + "\\tmp<br>logs: " + esc(boot.app_root) + "\\logs<br>exports: " + esc(boot.app_root) + "\\exports<br>models: " + esc(boot.models_dir);
+    const dev = await call("devices", {});
+    if (dev && dev.mic) {
+      const sel = $("#inputDevice");
+      dev.mic.forEach(d => { const o = document.createElement("option"); o.value = d.id; o.textContent = d.name || d.id; sel.appendChild(o); });
+      if (cfg.input_device) sel.value = cfg.input_device;
+    }
+  }
+  window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api", JSON.stringify({ cmd: "window_closed", args: {} })); } catch (e) {} });
+  $("#btnWarmLlm")?.addEventListener("click", async () => { const r = await call("llm_warm", {}); toast(r.ok ? "LLM предзагружена" : r.error, !r.ok); refreshState(); });
+  $("#btnCoolLlm")?.addEventListener("click", async () => { const r = await call("llm_cooldown", {}); toast(r.ok ? "LLM выгружена из видеопамяти" : r.error, !r.ok); refreshState(); });
+  $("#btnLoadStt")?.addEventListener("click", async () => { const b=$("#btnLoadStt"); const reset=b.textContent.includes("Сбросить"); b.disabled=true; b.textContent=reset?"Сброс STT…":"Загрузка STT…"; const r=await call(reset?"stt_reset":"stt_load",{}); b.disabled=false; b.textContent=r.ok?(reset?"Загрузить STT":"Сбросить STT"):(reset?"Сбросить STT":"Загрузить STT"); toast(r.ok?(reset?"STT выгружена из памяти":"STT загружена в память"):r.error,!r.ok); refreshState(); });
+  init();
+})();
+</script>
+</body>
+</html>
