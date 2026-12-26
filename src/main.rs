@@ -74,19 +74,8 @@ fn main() {
     };
     let profile = app_root.cache().join("webview");
     let _ = std::fs::create_dir_all(&profile);
-    let mut child = match std::process::Command::new(&browser)
-        .arg(format!("--app={url}"))
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg("--no-first-run")
-        .arg("--no-default-browser-check")
-        .arg("--disable-sync")
-        .arg("--disable-extensions")
-        .arg("--disable-background-mode")
-        .arg("--disable-component-update")
-        .arg("--disable-background-networking")
-        .arg("--disable-features=Translate,msEdgeSidebarV2,msEdgeSync,msEdgeIdentity,msEdgeProfile,msEdgeFirstRunExperience,msEdgeSignin")
-        .arg("--window-size=1360,880")
-        .spawn()
+    let browser_args = browser_args(&url, &profile);
+    let mut child = match std::process::Command::new(&browser).args(browser_args).spawn()
     {
         Ok(c) => c,
         Err(e) => { show_blocking_error(&format!("Не удалось запустить браузер: {e}")); std::process::exit(4); }
@@ -102,6 +91,35 @@ fn main() {
     log.info("Окно закрыто, завершение");
 }
 
+fn browser_args(url: &str, profile: &std::path::Path) -> Vec<String> {
+    vec![
+        format!("--app={url}"),
+        format!("--user-data-dir={}", profile.display()),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--disable-sync".into(),
+        "--disable-extensions".into(),
+        "--disable-background-mode".into(),
+        "--disable-component-update".into(),
+        "--disable-background-networking".into(),
+        "--disable-gpu".into(),
+        "--disable-gpu-compositing".into(),
+        "--disable-software-rasterizer".into(),
+        "--disable-features=Translate,msEdgeSidebarV2,msEdgeSync,msEdgeIdentity,msEdgeProfile,msEdgeFirstRunExperience,msEdgeSignin".into(),
+        "--window-size=1360,880".into(),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::browser_args;
+    #[test]
+    fn browser_launch_disables_gpu_compositing() {
+        let args = browser_args("http://127.0.0.1:1/", std::path::Path::new(r"D:\protofon\cache"));
+        assert!(args.iter().any(|x| x == "--disable-gpu"));
+        assert!(args.iter().any(|x| x == "--disable-gpu-compositing"));
+    }
+}
 fn show_blocking_error(msg: &str) {
     eprintln!("PROTOFON: {msg}");
     #[link(name = "user32", kind = "raw-dylib")]
