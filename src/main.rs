@@ -99,6 +99,7 @@ fn main() {
         let mut seen = false;
         let mut brand_count = 0u8;
         let mut last_brand = std::time::Instant::now();
+        let mut last_rgn: Option<(i32, i32, i32, i32)> = None;
         let mut missing_since: Option<std::time::Instant> = None;
         loop {
             if ctx.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
@@ -109,7 +110,9 @@ fn main() {
                     brand_window(hwnd, &app_root.root);
                     brand_count = brand_count.saturating_add(1);
                     last_brand = std::time::Instant::now();
+                    last_rgn = None;
                 }
+                clip_edge_titlebar(hwnd, &mut last_rgn);
                 seen = true; missing_since = None;
             }
             else if seen {
@@ -202,6 +205,65 @@ fn brand_window(hwnd: *mut std::ffi::c_void, root: &std::path::Path) {
             if borderless != style {
                 SetWindowLongPtrW(hwnd, -16, borderless);
                 SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, 0x0027);
+            }
+        }
+    }
+}
+
+/// Обрезает системный заголовок Edge (--app) по клиентской области Chrome_RenderWidgetHostHWND,
+/// чтобы не оставалась Windows-шапка и иконка глобуса. Пересчитывается при изменении размера окна.
+fn clip_edge_titlebar(hwnd: *mut std::ffi::c_void, last_rgn: &mut Option<(i32, i32, i32, i32)>) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicIsize, Ordering};
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+        static CHILD: AtomicIsize = AtomicIsize::new(0);
+        #[link(name = "user32", kind = "raw-dylib")]
+        extern "system" {
+            fn EnumChildWindows(parent: *mut core::ffi::c_void, cb: extern "system" fn(*mut core::ffi::c_void, isize) -> i32, lparam: isize) -> i32;
+            fn GetClassNameW(hwnd: *mut core::ffi::c_void, buf: *mut u16, max: i32) -> i32;
+            fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: *mut Rect) -> i32;
+            fn SetWindowRgn(hwnd: *mut core::ffi::c_void, hrgn: *mut core::ffi::c_void, redraw: i32) -> i32;
+        }
+
+        #[link(name = "gdi32", kind = "raw-dylib")]
+        extern "system" {
+            fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut core::ffi::c_void;
+        }
+        extern "system" fn find_child(ch: *mut core::ffi::c_void, _lparam: isize) -> i32 {
+            let mut buf = [0u16; 128];
+            let n = unsafe { GetClassNameW(ch, buf.as_mut_ptr(), buf.len() as i32) };
+            if n > 0 {
+                let cls = String::from_utf16_lossy(&buf[..n as usize]);
+                if cls == "Chrome_RenderWidgetHostHWND" {
+                    CHILD.store(ch as isize, Ordering::SeqCst);
+                    return 0;
+                }
+            }
+            1
+        }
+        CHILD.store(0, Ordering::SeqCst);
+        unsafe { EnumChildWindows(hwnd, find_child, 0); }
+        let ch_val = CHILD.load(Ordering::SeqCst);
+        if ch_val == 0 { return; }
+        let mut wr = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut cr = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        unsafe {
+            if GetWindowRect(hwnd, &mut wr) == 0 || GetWindowRect(ch_val as *mut core::ffi::c_void, &mut cr) == 0 { return; }
+        }
+        let x1 = cr.left - wr.left;
+        let y1 = cr.top - wr.top;
+        let x2 = cr.right - wr.left;
+        let y2 = cr.bottom - wr.top;
+        if x2 <= x1 || y2 <= y1 { return; }
+        let key = (x1, y1, x2, y2);
+        if *last_rgn == Some(key) { return; }
+        unsafe {
+            let rgn = CreateRectRgn(x1, y1, x2, y2);
+            if !rgn.is_null() && SetWindowRgn(hwnd, rgn, 1) != 0 {
+                *last_rgn = Some(key);
             }
         }
     }
