@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_SLOTS: usize = 8;
+pub const DEFAULT_SLOTS: usize = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SpeakerSlot {
@@ -33,7 +33,9 @@ impl SpeakerBook {
 
     pub fn load_global(root: &Path) -> Self {
         let p = Self::global_path(root);
-        std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(Self::with_default_slots)
+        let mut b = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(Self::with_default_slots);
+        b.trim_blank_extra();
+        b
     }
 
     pub fn save_global(&self, root: &Path) -> Result<(), String> {
@@ -44,7 +46,9 @@ impl SpeakerBook {
 
     pub fn load_archive(archive: &Path) -> Option<Self> {
         let p = Self::archive_path(archive);
-        std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok())
+        let mut b: Self = std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok())?;
+        b.trim_blank_extra();
+        Some(b)
     }
 
     pub fn save_archive(&self, archive: &Path) -> Result<(), String> {
@@ -60,6 +64,12 @@ impl SpeakerBook {
         self.slots.push(SpeakerSlot { id: id.to_string(), name: String::new() });
         let n = self.slots.len() - 1;
         &mut self.slots[n]
+    }
+
+    fn trim_blank_extra(&mut self) {
+        if self.slots.len() > DEFAULT_SLOTS && self.slots[DEFAULT_SLOTS..].iter().all(|s| s.name.trim().is_empty()) {
+            self.slots.truncate(DEFAULT_SLOTS);
+        }
     }
 
     pub fn add_slot(&mut self) -> String {

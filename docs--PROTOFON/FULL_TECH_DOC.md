@@ -281,7 +281,7 @@ prompts/<id>.md; переменные {{transcript}}, {{glossary}}, {{date}}. В
 Компоненты:
 - setup.exe (bin setup): argv[1] — каталог установки, --silent; копирует payload/, создаёт cache/tmp/logs/exports/models/prompts.
 - protofon.exe — основной бинарник; dist/payload/protofon.exe — payload установщика.
-- assets/protofon.ico — иконка, созданная из docs--PROTOFON/Protofon logo orange.png; ярлык C:/Users/balin/Desktop/PROTOFON.lnk указывает на D:/AI/PROTOFON/protofon.exe и IconLocation D:/AI/PROTOFON/assets/protofon.ico,0.
+- assets/protofon.ico / protofon_orange.ico / protofon_brand.ico — многоразмерные DIB-иконки (16–256 px) из docs--PROTOFON/Protofon logo orange.png; ярлык C:/Users/balin/Desktop/PROTOFON.lnk указывает на D:/AI/PROTOFON/protofon.exe и IconLocation D:/AI/PROTOFON/assets/protofon_brand.ico,0; иконка окна/панели задач задаётся из assets/protofon.ico.
 - Setup.exe под последний срез не пересобирался.
 
 ## 9. Тестирование и UAT
@@ -320,7 +320,11 @@ prompts/<id>.md; переменные {{transcript}}, {{glossary}}, {{date}}. В
 
 ## 13. Карта файлов
 
-src/*.rs — модули из таблицы раздела 3; src/ui/index.html — UI; src/ui/logo.png не используется (логотип в docs--PROTOFON); assets/protofon.ico — иконка; scripts/uat/* — API/UAT-скрипты и фикстуры; docs--PROTOFON/* — документация, ТЗ, логотипы, архив UAT; docs--PROTOFON/docs-archive/uat/v2v3v4/* — доказательства UAT; config.toml/glossary.json/speakers.json/transcriptions/tmp/logs/exports — runtime-состояние (в .gitignore).
+src/*.rs — модули из таблицы раздела 3; src/ui/index.html — UI со встроенным SVG-набором фирменных иконок и логотипом 42 px в шапке; src/ui/logo.png не используется (логотип в docs--PROTOFON); assets/protofon.ico — иконка; scripts/uat/* — API/UAT-скрипты и фикстуры; docs--PROTOFON/* — документация, ТЗ, логотипы, архив UAT; docs--PROTOFON/docs-archive/uat/v2v3v4/* — доказательства UAT; config.toml/glossary.json/speakers.json/transcriptions/tmp/logs/exports — runtime-состояние (в .gitignore).
+
+## 13a. Слоты спикеров
+
+Стартовый набор — 4 слота (SPEAKER_01…SPEAKER_04). Пользователь добавляет дополнительные кнопкой «+ слот». При загрузке пустые слоты сверх четырёх обрезаются; именованные слоты сохраняются.
 
 ## 14. Краткая история среза
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PROTOFON — транскрибатор и протоколёр встреч</title>
+<title>PROTOFON</title>
 <style>
   :root{
     --bg-canvas:#1d2021; --bg-crust:#17191a; --bg-panel:#282828; --bg-surface:#32302f;
@@ -16,10 +16,15 @@
   }
   *{box-sizing:border-box;}
   html,body{height:100%;margin:0;background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-ui);font-size:13px;overflow:hidden;}
-  body{display:flex;flex-direction:column;}
-  header.top{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--bg-crust);border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;}
+  body{display:flex;flex-direction:column;border:1px solid var(--accent-amber);}
+  header.top{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-crust);border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;-webkit-app-region:drag;}
+  header.top button, header.top input, header.top select, header.top .win-controls{-webkit-app-region:no-drag;}
   .logo{display:flex;align-items:center;gap:8px;}
-  .logo .mark{width:28px;height:28px;object-fit:contain;display:block;filter:drop-shadow(0 0 4px rgba(254,128,25,.35));}
+  .logo .mark{width:42px;height:42px;object-fit:contain;display:block;filter:drop-shadow(0 0 5px rgba(254,128,25,.35));}
+  .icon{width:14px;height:14px;display:inline-block;vertical-align:-2px;flex:0 0 auto;color:currentColor;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:square;stroke-linejoin:miter;}
+  button .icon{margin-right:5px;}
+  .nav .icon{width:15px;height:15px;margin:0;}
+  .item .ic .icon{width:15px;height:15px;display:block;}
   .logo .name{font-family:var(--font-mono);font-size:14px;letter-spacing:2px;font-weight:700;}
   .logo .sub{font-family:var(--font-mono);font-size:9px;color:var(--text-muted);letter-spacing:1px;text-transform:uppercase;}
   .pill{font-family:var(--font-mono);font-size:10.5px;padding:3px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-secondary);display:inline-flex;align-items:center;gap:5px;white-space:nowrap;}
@@ -29,6 +34,11 @@
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
   .spacer{flex:1;}
   .approot{font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .win-controls{display:none;align-items:center;gap:2px;margin-left:4px;}
+  .win-controls button{width:30px;height:26px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--border-subtle);color:var(--text-secondary);border-radius:var(--radius-sm);cursor:pointer;}
+  .win-controls button:hover{background:var(--bg-surface);color:var(--text-primary);border-color:var(--accent-amber);}
+  .win-controls button#btnWinClose:hover{background:var(--accent-danger);border-color:var(--accent-danger);color:#fff;}
+  .win-controls .icon{width:13px;height:13px;margin:0;}
   main.layout{flex:1;display:flex;min-height:0;}
   nav.side{width:190px;background:var(--bg-crust);border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;padding:8px 0;gap:2px;flex-shrink:0;}
   nav.side .item{display:flex;align-items:center;gap:9px;padding:9px 14px;color:var(--text-secondary);cursor:pointer;border-left:2px solid transparent;font-size:12.5px;user-select:none;}
@@ -102,6 +112,31 @@
 </style>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-archives" viewBox="0 0 24 24"><path d="M4 5h16v4H4zM4 13h16v6H4zM7 15.5h6"/><path d="M4 9v4h16V9"/></symbol>
+  <symbol id="i-batch" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><path d="M14 16.5h6M17 13.5v6"/></symbol>
+  <symbol id="i-glossary" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-prompts" viewBox="0 0 24 24"><path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/><circle cx="10" cy="12" r="2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16" stroke-width="3"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 20V9M7 13l5-5 5 5M5 4h14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 1 5M20 4v7h-7"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 13a8 8 0 1 1 1 5M4 20v-7h7"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M8 5h8v3H8zM6 7h12v14H6zM9 12h6M9 16h6"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h12l3 3v13H5zM8 4v6h8V4M8 20v-7h8v7"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 17h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12"/></symbol>
+</svg>
 <header class="top">
   <div class="logo"><img class="mark" src="/logo.png" alt="PROTOFON" /><div><div class="name">PROTOFON</div><div class="sub">транскрибатор · протоколёр встреч</div></div></div>
   <span class="pill" id="phasePill"><span class="dot"></span><span id="phaseText">ОЖИДАНИЕ</span></span>
@@ -111,33 +146,38 @@
   <button class="ghost small" id="btnLoadLlm">Загрузить LLM</button>
   <div class="spacer"></div>
   <div class="approot" id="appRoot">КАТАЛОГ ПРОГРАММЫ: …</div>
+  <div class="win-controls" title="Управление окном">
+    <button id="btnWinMin" title="Свернуть"><svg class="icon"><use href="#i-min"></use></svg></button>
+    <button id="btnWinMax" title="Развернуть"><svg class="icon"><use href="#i-max"></use></svg></button>
+    <button id="btnWinClose" title="Закрыть"><svg class="icon"><use href="#i-x"></use></svg></button>
+  </div>
 </header>
 <main class="layout">
   <nav class="side">
     <div class="group-label">Запись</div>
-    <div class="item active" data-view="record"><span class="ic">◉</span>Транскрибация</div>
+    <div class="item active" data-view="record"><span class="ic"><svg class="icon"><use href="#i-record"></use></svg></span>Транскрибация</div>
     <div class="group-label">Обработка</div>
-    <div class="item" data-view="archives"><span class="ic">▤</span>Сохранённые транскрибации</div>
-    <div class="item" data-view="batch"><span class="ic">▣</span>Файлы / Очередь</div>
-    <div class="item" data-view="glossary"><span class="ic">≡</span>Словарь терминов</div>
-    <div class="item" data-view="prompts"><span class="ic">¶</span>Промпты</div>
+    <div class="item" data-view="archives"><span class="ic"><svg class="icon"><use href="#i-archives"></use></svg></span>Сохранённые транскрибации</div>
+    <div class="item" data-view="batch"><span class="ic"><svg class="icon"><use href="#i-batch"></use></svg></span>Файлы / Очередь</div>
+    <div class="item" data-view="glossary"><span class="ic"><svg class="icon"><use href="#i-glossary"></use></svg></span>Словарь терминов</div>
+    <div class="item" data-view="prompts"><span class="ic"><svg class="icon"><use href="#i-prompts"></use></svg></span>Промпты</div>
     <div class="group-label">Ресурсы</div>
-    <div class="item" data-view="settings"><span class="ic">⚙</span>Модели и настройки</div>
+    <div class="item" data-view="settings"><span class="ic"><svg class="icon"><use href="#i-settings"></use></svg></span>Модели и настройки</div>
   </nav>
   <section class="content">
     <div class="view active" id="view-record">
       <h2 class="page-title">Транскрибация<small>потоковое распознавание речи · исходный текст · обработка LLM</small></h2>
       <div class="panel" id="speakerPanelRecord">
-        <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры:</b><div class="row" id="speakerSlotsRecord" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerRecord" title="Добавить слот спикера">＋ слот</button></div>
+        <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры:</b><div class="row" id="speakerSlotsRecord" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerRecord" title="Добавить слот спикера"><svg class="icon"><use href="#i-plus"></use></svg> слот</button></div>
         <div class="hint">Задайте имена слотов до или во время записи — они применятся ко всем репликам с этим speaker_id и сохранятся в speakers.json.</div>
       </div>
       <div class="panel">
         <div class="toolbar">
-          <button class="primary" id="btnStart">▶ Начать запись</button>
-          <button class="danger" id="btnStop" disabled>■ Остановить</button>
-          <button class="ghost" id="btnClear">✕ Новая транскрибация</button>
-          <button class="ghost small" id="btnRenameCurrent">✎ Переименовать</button>
-          <button class="danger small" id="btnDeleteCurrent">🗑 Удалить</button>
+          <button class="primary" id="btnStart"><svg class="icon"><use href="#i-play"></use></svg> Начать запись</button>
+          <button class="danger" id="btnStop" disabled><svg class="icon"><use href="#i-stop"></use></svg> Остановить</button>
+          <button class="ghost" id="btnClear"><svg class="icon"><use href="#i-x"></use></svg> Новая транскрибация</button>
+          <button class="ghost small" id="btnRenameCurrent"><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button>
+          <button class="danger small" id="btnDeleteCurrent"><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button>
           <span class="badge" id="currentName" title="Текущая транскрибация">—</span>
           <div class="spacer"></div>
           <div class="radio-row" id="viewToggle">
@@ -146,15 +186,15 @@
             <button data-view="llm" disabled>LLM-текст</button>
             <button data-view="protocol" disabled>Протокол встречи</button>
           </div>
-          <button class="ghost small" id="btnRefine" disabled>✦ Обработать текст LLM</button>
-          <button class="ghost small" id="btnProtocol" disabled>📋 Составить протокол встречи</button>
-          <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту">↻ Глоссарий</button>
-          <button class="ghost small" id="btnExportRaw">↓ .md</button>
-          <button class="ghost small" id="btnExportTxt">↓ .txt</button>
-          <button class="ghost small" id="btnExportSrt" title="SRT с таймкодами и спикерами">↓ .srt</button>
+          <button class="ghost small" id="btnRefine" disabled><svg class="icon"><use href="#i-spark"></use></svg> Обработать текст LLM</button>
+          <button class="ghost small" id="btnProtocol" disabled><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button>
+          <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту"><svg class="icon"><use href="#i-refresh"></use></svg> Глоссарий</button>
+          <button class="ghost small" id="btnExportRaw"><svg class="icon"><use href="#i-download"></use></svg> .md</button>
+          <button class="ghost small" id="btnExportTxt"><svg class="icon"><use href="#i-download"></use></svg> .txt</button>
+          <button class="ghost small" id="btnExportSrt" title="SRT с таймкодами и спикерами"><svg class="icon"><use href="#i-download"></use></svg> .srt</button>
         </div>
       </div>
-      <div class="transcript" id="transcript"><div class="empty">■ Нажмите «Начать запись», чтобы запустить транскрибацию.</div></div>
+      <div class="transcript" id="transcript"><div class="empty"><svg class="icon"><use href="#i-stop"></use></svg> Нажмите «Начать запись», чтобы запустить транскрибацию.</div></div>
       <div class="panel">
         <div class="row">
           <label class="f" style="flex:0 0 150px;"><span>Источник звука</span><select id="audioSource"><option value="mic">Микрофон</option><option value="loopback">Системный звук</option><option value="both">Микрофон + система</option></select></label>
@@ -170,10 +210,10 @@
         <div class="panel scroll" style="width:290px;flex:0 0 290px;"><h3>Список</h3><div id="archivesList"></div></div>
         <div class="col">
           <div class="panel" id="speakerPanelArchive" style="display:none;">
-            <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры архива:</b><div class="row" id="speakerSlotsArchive" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerArchive" title="Добавить слот спикера">＋ слот</button></div>
+            <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры архива:</b><div class="row" id="speakerSlotsArchive" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerArchive" title="Добавить слот спикера"><svg class="icon"><use href="#i-plus"></use></svg> слот</button></div>
             <div class="hint">Имена хранятся в сайдкаре архива и не влияют на другие транскрибации.</div>
           </div>
-          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine">✦ Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol">📋 Составить протокол встречи</button><button class="ghost small" id="btnArchiveRename" disabled>✎ Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled>🗑 Удалить</button><button class="ghost small" id="btnArchiveExport" disabled>↓ Выгрузить</button></div></div>
+          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
       </div>
@@ -184,9 +224,9 @@
         <div class="row">
           <input type="text" id="batchPath" class="grow" placeholder="Путь к аудио- или видеофайлу" />
           <button class="ghost small" id="btnBatchPick">Выбрать файл</button>
-          <button class="primary small" id="btnBatchAdd">＋ В очередь</button>
-          <button class="ghost small" id="btnBatchStart">▶ Старт</button>
-          <button class="danger small" id="btnBatchCancel">■ Отмена</button>
+          <button class="primary small" id="btnBatchAdd"><svg class="icon"><use href="#i-plus"></use></svg> В очередь</button>
+          <button class="ghost small" id="btnBatchStart"><svg class="icon"><use href="#i-play"></use></svg> Старт</button>
+          <button class="danger small" id="btnBatchCancel"><svg class="icon"><use href="#i-stop"></use></svg> Отмена</button>
           <button class="ghost small" id="btnBatchClear">Очистить готовые</button>
         </div>
         <div class="hint">Поддерживаются wav/mp3/m4a/aac/ogg/opus/flac/wma и mp4/mkv/webm/mov/avi. Для декодирования нужен ffmpeg в <code>engines/</code> или в PATH. Модель STT должна быть загружена или доступна по пути из настроек.</div>
@@ -202,11 +242,11 @@
             <input type="text" id="newTerm" class="grow" placeholder="Эталон, например Битрикс24" />
             <input type="text" id="newTermAliases" class="grow" placeholder="Алиасы через ; (b3x; би трикс)" />
             <input type="number" id="newTermThreshold" min="0" max="1" step="0.01" placeholder="Порог" title="Индивидуальный порог 0…1. Пусто — используется глобальный. Чем выше, тем строже замена." style="width:90px;" />
-            <button class="primary small" id="btnAddTerm">＋ Добавить</button>
-            <button class="ghost small" id="btnImportTerms">↑ Импорт</button>
-            <button class="ghost small" id="btnExportTerms">↓ JSON</button>
-            <button class="ghost small" id="btnExportTermsCsv">↓ CSV</button>
-            <button class="ghost small" id="btnExportTermsTxt">↓ TXT</button>
+            <button class="primary small" id="btnAddTerm"><svg class="icon"><use href="#i-plus"></use></svg> Добавить</button>
+            <button class="ghost small" id="btnImportTerms"><svg class="icon"><use href="#i-upload"></use></svg> Импорт</button>
+            <button class="ghost small" id="btnExportTerms"><svg class="icon"><use href="#i-download"></use></svg> JSON</button>
+            <button class="ghost small" id="btnExportTermsCsv"><svg class="icon"><use href="#i-download"></use></svg> CSV</button>
+            <button class="ghost small" id="btnExportTermsTxt"><svg class="icon"><use href="#i-download"></use></svg> TXT</button>
           </div>
         </div>
         <div class="panel">
@@ -219,7 +259,7 @@
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="glossaryEspeak" /> espeak-ng</label>
             <input type="text" id="glossaryEspeakPath" class="grow" placeholder="путь к espeak-ng.exe (опционально)" />
             <button class="primary small" id="btnSaveGlossarySettings">Сохранить настройки</button>
-            <button class="ghost small" id="btnReapplyGlossary">↻ Переприменить глоссарий</button>
+            <button class="ghost small" id="btnReapplyGlossary"><svg class="icon"><use href="#i-refresh"></use></svg> Переприменить глоссарий</button>
           </div>
           <div class="hint"><b>Порог</b> — это минимальное сходство фонетического ключа (0…1), при котором термин заменяется. Выше порог → строже и меньше ложных замен; ниже → ловит больше искажений, но может ошибаться. Глобальный порог действует для всех терминов; у отдельного термина можно задать свой. Замены в Refined можно отменять кликом.</div>
         </div>
@@ -239,13 +279,13 @@
       <div class="split" style="flex:1;min-height:0;">
         <div class="panel col prompt-list" style="width:260px;flex:0 0 260px;min-height:0;">
           <h3>Список шаблонов</h3><div id="promptsList" class="scroll" style="flex:1;min-height:0;"></div>
-          <div class="row"><input type="text" id="newPromptId" placeholder="код шаблона (латиницей)" class="grow" /><button class="primary small" id="btnNewPrompt">＋ Новый</button></div>
+          <div class="row"><input type="text" id="newPromptId" placeholder="код шаблона (латиницей)" class="grow" /><button class="primary small" id="btnNewPrompt"><svg class="icon"><use href="#i-plus"></use></svg> Новый</button></div>
         </div>
         <div class="panel col" style="min-height:0;">
           <h3 id="promptEditorTitle">Редактор шаблона</h3>
           <label class="f" style="flex:0 0 auto;"><span>Название</span><input type="text" id="promptName" /></label>
           <textarea id="promptBody" class="scroll" style="flex:1;min-height:220px;" placeholder="Текст шаблона"></textarea>
-          <div class="row"><button class="primary small" id="btnSavePrompt">💾 Сохранить</button><button class="danger small" id="btnDeletePrompt">Удалить</button><button class="ghost small" id="btnResetPrompt">↺ Вернуть по умолчанию</button><span class="hint">Встроенные шаблоны можно редактировать и сбрасывать, удалять их нельзя.</span></div>
+          <div class="row"><button class="primary small" id="btnSavePrompt"><svg class="icon"><use href="#i-save"></use></svg> Сохранить</button><button class="danger small" id="btnDeletePrompt">Удалить</button><button class="ghost small" id="btnResetPrompt"><svg class="icon"><use href="#i-reset"></use></svg> Вернуть по умолчанию</button><span class="hint">Встроенные шаблоны можно редактировать и сбрасывать, удалять их нельзя.</span></div>
         </div>
       </div>
     </div>
@@ -253,10 +293,10 @@
       <h2 class="page-title">Модели и настройки<small>выбор и скачивание моделей · STT · LLM · звук</small></h2>
       <div class="scroll" style="flex:1;min-height:0;">
         <div class="settings-grid">
-          <div class="panel wide"><h3>Папка моделей</h3><div class="row"><input type="text" id="modelsDir" class="grow" /><button class="ghost small" id="btnPickModelsDir">Выбрать папку…</button><button class="small" id="btnApplyModelsDir">Применить</button><button class="ghost small" id="btnRefreshModels">⟳ Обновить список</button></div><div class="hint" style="margin-top:5px;">Модели хранятся в выбранной внешней папке; сюда же скачиваются новые модели.</div></div>
+          <div class="panel wide"><h3>Папка моделей</h3><div class="row"><input type="text" id="modelsDir" class="grow" /><button class="ghost small" id="btnPickModelsDir">Выбрать папку…</button><button class="small" id="btnApplyModelsDir">Применить</button><button class="ghost small" id="btnRefreshModels"><svg class="icon"><use href="#i-refresh"></use></svg> Обновить список</button></div><div class="hint" style="margin-top:5px;">Модели хранятся в выбранной внешней папке; сюда же скачиваются новые модели.</div></div>
           <div class="panel"><h3>STT (распознавание речи)</h3>
             <div class="row"><label class="f"><span>Движок</span><select id="sttEngine"><option value="gigaam">GigaAM v4</option><option value="whisper">Whisper</option><option value="parakeet">Parakeet</option><option value="vosk">Vosk</option><option value="cloud">Облачный STT</option></select></label><label class="f" style="flex:2;"><span>Путь к папке или файлу модели STT</span><div class="row"><input type="text" id="sttModelPath" style="flex:1" /><button type="button" class="ghost small" id="btnPickSttModel">Выбрать…</button></div></label></div>
-            <div class="row" style="margin-top:6px;"><button class="primary small" id="btnDownloadStt">↓ Скачать выбранную модель</button><span class="hint" id="sttModelStatus"></span></div>
+            <div class="row" style="margin-top:6px;"><button class="primary small" id="btnDownloadStt"><svg class="icon"><use href="#i-download"></use></svg> Скачать выбранную модель</button><span class="hint" id="sttModelStatus"></span></div>
             <div class="row" style="margin-top:6px;"><label class="f"><span>Адрес облачного STT</span><input type="text" id="cloudSttUrl" /></label><label class="f"><span>Ключ доступа</span><input type="password" id="cloudSttKey" /></label><label class="f"><span>Модель</span><input type="text" id="cloudSttModel" /></label></div>
             <div class="row" style="margin-top:8px;align-items:center;"><span class="hint" style="min-width:100px;">Режим STT</span><div class="radio-row" id="sttInferenceToggle"><button data-mode="gpu">ВИДЕОКАРТА</button><button data-mode="cpu">ПРОЦЕССОР</button><button data-mode="hybrid">ГИБРИД</button></div><span class="hint" id="sttModeHint"></span></div>
           </div>
@@ -337,6 +377,30 @@
   let suppressSettingsDirty = false;
   function toast(msg, isErr){ const t=$("#toast"); if(!t) return; t.textContent=msg; t.className="toast show"+(isErr?" err":""); clearTimeout(t._h); t._h=setTimeout(function(){ t.className="toast"; }, 3600); }
   function call(cmd, args){ return fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:cmd,args:args||{}})}).then(r=>r.json()).catch(e=>({ok:false,error:"Ошибка связи с ядром: "+e})); }
+  function windowIpc(msg){ if(window.ipc && window.ipc.postMessage) window.ipc.postMessage(msg); }
+  function bindWindowControls(){
+    const wc=document.querySelector(".win-controls"); if(window.ipc && wc) wc.style.display="flex";
+    const min=$("#btnWinMin"), max=$("#btnWinMax"), close=$("#btnWinClose");
+    if(min) min.addEventListener("click", function(e){ e.stopPropagation(); windowIpc("minimize"); });
+    if(max) max.addEventListener("click", function(e){ e.stopPropagation(); windowIpc("maximize"); });
+    if(close) close.addEventListener("click", function(e){ e.stopPropagation(); windowIpc("close"); });
+    let lastMove=0;
+    document.addEventListener("mousemove", function(e){
+      if(!window.ipc) return;
+      const now=Date.now(); if(now-lastMove<60) return; lastMove=now;
+      windowIpc("mousemove:"+e.clientX+","+e.clientY);
+    });
+    document.addEventListener("mousedown", function(e){
+      if(e.target.closest("button,input,select,textarea,a,.win-controls")) return;
+      const header=e.target.closest("header.top");
+      if(header){
+        if(e.detail===2){ windowIpc("maximize"); }
+        else if(e.button===0){ windowIpc("drag_window"); }
+        return;
+      }
+      if(window.ipc && e.button===0) windowIpc("mousedown:"+e.clientX+","+e.clientY);
+    });
+  }
   function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
   function fmtMs(ms){ const t=Math.floor((ms||0)/1000), h=Math.floor(t/3600), m=Math.floor((t%3600)/60), s=t%60, p=n=>String(n).padStart(2,"0"); return h>0?p(h)+":"+p(m)+":"+p(s):p(m)+":"+p(s); }
   function llmLoaded(){ if(boot&&boot.config&&boot.config.llm_engine==="cloud") return true; const s=boot&&boot.state&&boot.state.llm_server; return !!(s&&(s.state==="ready"||s.state==="sleeping")); }
@@ -405,7 +469,16 @@
     $("#phaseText").textContent=label;
     $("#sbPhase").textContent=({idle:"ожидание",recording:"идёт запись",paused:"пауза",postprocessing:"обработка LLM"})[p]||label.toLowerCase();
     const b=$("#btnStart");
-    if(b){ b.textContent = p==="recording" ? "❚❚ Пауза" : (p==="paused" ? "▶ Продолжить" : "▶ Начать запись"); b.disabled = p==="postprocessing"; }
+    if(b){
+      if(p==="recording"){
+        b.innerHTML='<svg class="icon"><use href="#i-pause"></use></svg> Пауза';
+      } else if(p==="paused"){
+        b.innerHTML='<svg class="icon"><use href="#i-play"></use></svg> Продолжить';
+      } else {
+        b.innerHTML='<svg class="icon"><use href="#i-play"></use></svg> Начать запись';
+      }
+      b.disabled = p==="postprocessing";
+    }
     const stop=$("#btnStop"); if(stop) stop.disabled = !(p==="recording"||p==="paused");
     const clear=$("#btnClear"); if(clear) clear.disabled = p==="recording"||p==="paused";
     const rn=$("#btnRenameCurrent"); if(rn) rn.disabled = p==="postprocessing";
@@ -517,7 +590,7 @@
     const prevTop=box.scrollTop;
     const nearBottom=!wasRaw || (box.scrollHeight-box.scrollTop-box.clientHeight)<40;
     box.className="transcript";
-    if(!segs.length){ box.innerHTML='<div class="empty">■ Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты, распознаётся STT и сразу попадает в ленту.</div>'; recordRenderSig=sig; box.scrollTop=0; return; }
+    if(!segs.length){ box.innerHTML='<div class="empty"><svg class="icon"><use href="#i-record"></use></svg> Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты, распознаётся STT и сразу попадает в ленту.</div>'; recordRenderSig=sig; box.scrollTop=0; return; }
     box.innerHTML=segs.map(function(s){
       const textHtml = view==="refined" ? replacementHtml(s.raw||"", s.replacements||[], s.id) : esc(s.raw||"");
       return '<div class="seg"><div class="t">'+fmtMs(s.start_ms)+'</div><div class="spk">'+esc(s.speaker||"Спикер 1")+'</div><div class="txt">'+textHtml+'</div><div class="status">'+(s.status==="final"?"готовая":"черновик")+'</div></div>';
@@ -656,7 +729,7 @@
   async function refreshArchives(){
     const r=await call("archives_list",{}); const box=$("#archivesList"); if(!box) return;
     const items=(r&&r.items)||[];
-    box.innerHTML=items.length?items.map(function(x){ const nm=x.name||""; return '<div class="list-item" style="cursor:pointer" data-archive="'+esc(nm)+'"><div style="min-width:0;flex:1;"><div class="nm">'+esc(displayTitle(nm))+'</div><div class="meta">'+esc(nm)+'</div></div><div class="row" style="gap:3px;flex-wrap:nowrap;"><button class="ghost small" data-rename-archive="'+esc(nm)+'" title="Переименовать">✎</button><button class="danger small" data-delete-archive="'+esc(nm)+'" title="Удалить">🗑</button></div></div>'; }).join(""):'<div class="empty">Сохранённых транскрибаций пока нет.</div>';
+    box.innerHTML=items.length?items.map(function(x){ const nm=x.name||""; return '<div class="list-item" style="cursor:pointer" data-archive="'+esc(nm)+'"><div style="min-width:0;flex:1;"><div class="nm">'+esc(displayTitle(nm))+'</div><div class="meta">'+esc(nm)+'</div></div><div class="row" style="gap:3px;flex-wrap:nowrap;"><button class="ghost small" data-rename-archive="'+esc(nm)+'" title="Переименовать"><svg class="icon"><use href="#i-edit"></use></svg></button><button class="danger small" data-delete-archive="'+esc(nm)+'" title="Удалить"><svg class="icon"><use href="#i-trash"></use></svg></button></div></div>'; }).join(""):'<div class="empty">Сохранённых транскрибаций пока нет.</div>';
     box.querySelectorAll("[data-archive]").forEach(function(el){ el.addEventListener("click", function(e){ if(e.target.closest("button")) return; openArchive(el.dataset.archive); }); });
     box.querySelectorAll("[data-rename-archive]").forEach(function(b){ b.addEventListener("click", function(e){ e.stopPropagation(); askRenameArchive(b.dataset.renameArchive); }); });
     box.querySelectorAll("[data-delete-archive]").forEach(function(b){ b.addEventListener("click", function(e){ e.stopPropagation(); askDeleteArchive(b.dataset.deleteArchive); }); });
@@ -742,8 +815,8 @@
         +'<input type="text" data-field="aliases" value="'+esc(termAliases(t))+'" title="Алиасы через ;" />'
         +'<label style="display:flex;align-items:center;gap:4px;font-size:11px;"><input type="checkbox" data-field="enabled" '+(t.enabled!==false?'checked':'')+' /> вкл</label>'
         +'<input type="number" data-field="threshold" min="0" max="1" step="0.01" value="'+(t.threshold==null?'':esc(t.threshold))+'" placeholder="порог" style="width:78px;" />'
-        +'<button class="primary small" data-save-term="'+id+'">💾</button>'
-        +'<button class="danger small" data-del-term="'+id+'">🗑</button>'
+        +'<button class="primary small" data-save-term="'+id+'"><svg class="icon"><use href="#i-save"></use></svg></button>'
+        +'<button class="danger small" data-del-term="'+id+'"><svg class="icon"><use href="#i-trash"></use></svg></button>'
         +'</div>';
     }).join(""):'<div class="empty">Словарь пуст. Добавьте эталон и алиасы.</div>';
     box.querySelectorAll("[data-save-term]").forEach(function(b){
@@ -886,13 +959,13 @@
     if(catBox){
       catBox.innerHTML=catalog.map(function(m){
         const can=!!(m.url||m.id==="gigaam-v4");
-        const btn=can?'<button class="primary small" data-dl-id="'+esc(m.id)+'">↓ Скачать</button>':'<span class="meta">ссылка не задана</span>';
+        const btn=can?'<button class="primary small" data-dl-id="'+esc(m.id)+'"><svg class="icon"><use href="#i-download"></use></svg> Скачать</button>':'<span class="meta">ссылка не задана</span>';
         return '<div class="list-item"><div><div class="nm">'+esc(m.name)+' <span class="badge '+(m.kind==="llm"?"mcp":"amber")+'">'+(m.kind==="llm"?"LLM":"STT")+'</span></div><div class="meta">'+esc(m.description||"")+'</div><div class="meta">Лицензия: '+esc(m.license||"-")+' · ~'+esc(m.size_mb||0)+' МБ</div></div><div>'+btn+'</div></div>';
       }).join("");
       catBox.querySelectorAll("[data-dl-id]").forEach(function(b){
         b.addEventListener("click", async function(){
           const m=catalog.find(x=>x.id===b.dataset.dlId); if(!m) return;
-          b.disabled=true; b.textContent="⏳ загрузка…";
+          b.disabled=true; b.innerHTML='<svg class="icon"><use href="#i-loader"></use></svg> загрузка…';
           let res;
           if(m.id==="gigaam-v4"){
             res=await call("model_download",{url:m.url,name:"gigaam-v4.bin",target_subdir:"gigaam-v4"});
@@ -901,7 +974,7 @@
             const fname=decodeURIComponent((m.url.split("/").pop()||"").split("?")[0])||(m.id+".bin");
             res=await call("model_download",{url:m.url,name:fname,target_subdir:m.target_subdir||""});
           }
-          b.disabled=false; b.textContent="↓ Скачать";
+          b.disabled=false; b.innerHTML='<svg class="icon"><use href="#i-download"></use></svg> Скачать';
           if(res.ok){ toast("Скачано: "+(res.path||m.name)); refreshModels(); } else toast(res.error,true);
         });
       });
@@ -932,9 +1005,10 @@
     updateSttHint();
   }
 
-$("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#sttEngine").value; const idMap={gigaam:"gigaam-v4",whisper:"whisper-medium",parakeet:"parakeet",vosk:"vosk-ru"}; const id=idMap[eng]; if(eng==="cloud"){ toast("Для облачного STT скачивание не требуется",true); return; } const m=catalog.find(x=>x.id===id); if(!m || (!m.url && m.id!=="gigaam-v4")){ toast("Для выбранной модели ссылка на скачивание не задана",true); return; } const btn=$("#btnDownloadStt"); btn.disabled=true; btn.textContent="⏳ загрузка…"; let res; if(id==="gigaam-v4"){ res=await call("model_download",{url:m.url,name:"gigaam-v4.bin",target_subdir:"gigaam-v4"}); if(res.ok){ const p=(($("#modelsDir").value||"").replace(/\\+$/,""))+"\\gigaam-v4"; await call("set_stt_model",{path:p,engine:"gigaam"}); $("#sttModelPath").value=p; } } else { const fname=decodeURIComponent((m.url.split("/").pop()||"").split("?")[0])||(id+".bin"); res=await call("model_download",{url:m.url,name:fname,target_subdir:m.target_subdir||id}); if(res.ok){ const p=m.target_subdir?((($("#modelsDir").value||"").replace(/\\+$/,""))+"\\"+m.target_subdir):(res.path||""); $("#sttModelPath").value=p; await call("set_stt_model",{path:p,engine:eng}); } } btn.disabled=false; btn.textContent="↓ Скачать выбранную модель"; if(res.ok){ toast("Модель скачана в выбранную папку"); refreshModels(); } else toast(res.error,true); });
+$("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#sttEngine").value; const idMap={gigaam:"gigaam-v4",whisper:"whisper-medium",parakeet:"parakeet",vosk:"vosk-ru"}; const id=idMap[eng]; if(eng==="cloud"){ toast("Для облачного STT скачивание не требуется",true); return; } const m=catalog.find(x=>x.id===id); if(!m || (!m.url && m.id!=="gigaam-v4")){ toast("Для выбранной модели ссылка на скачивание не задана",true); return; } const btn=$("#btnDownloadStt"); btn.disabled=true; btn.innerHTML='<svg class="icon"><use href="#i-loader"></use></svg> загрузка…'; let res; if(id==="gigaam-v4"){ res=await call("model_download",{url:m.url,name:"gigaam-v4.bin",target_subdir:"gigaam-v4"}); if(res.ok){ const p=(($("#modelsDir").value||"").replace(/\\+$/,""))+"\\gigaam-v4"; await call("set_stt_model",{path:p,engine:"gigaam"}); $("#sttModelPath").value=p; } } else { const fname=decodeURIComponent((m.url.split("/").pop()||"").split("?")[0])||(id+".bin"); res=await call("model_download",{url:m.url,name:fname,target_subdir:m.target_subdir||id}); if(res.ok){ const p=m.target_subdir?((($("#modelsDir").value||"").replace(/\\+$/,""))+"\\"+m.target_subdir):(res.path||""); $("#sttModelPath").value=p; await call("set_stt_model",{path:p,engine:eng}); } } btn.disabled=false; btn.innerHTML='<svg class="icon"><use href="#i-download"></use></svg> Скачать выбранную модель'; if(res.ok){ toast("Модель скачана в выбранную папку"); refreshModels(); } else toast(res.error,true); });
   // ===== Старт =====
   async function init(){
+    bindWindowControls();
     boot=await call("boot",{});
     if(!boot||!boot.ok){ toast("Ошибка запуска",true); return; }
     const cfg=boot.config||{}; terms=boot.glossary||[]; glossarySettings=boot.glossary_settings||{}; prompts=boot.prompts||[];

@@ -80,46 +80,54 @@ fn main() {
         log.info("Режим --headless: окно не открывается");
         loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
     }
-    let browser = match webui::find_browser() {
-        Some(b) => b,
-        None => { show_blocking_error("Не найден Microsoft Edge или Google Chrome для отображения интерфейса."); std::process::exit(4); }
-    };
-    let profile = app_root.cache().join("webview");
-    let _ = std::fs::create_dir_all(&profile);
-    let browser_args = browser_args(&url, &profile);
-    let mut child = match std::process::Command::new(&browser).args(browser_args).spawn()
     {
-        Ok(c) => c,
-        Err(e) => { show_blocking_error(&format!("Не удалось запустить браузер: {e}")); std::process::exit(4); }
-    };
-    log.info(&format!("Окно приложения запущено ({})", browser.display()));
-    // Ждём сигнала от UI (pagehide -> /api window_closed): окно может быть открыто
-    // как новым процессом браузера, так и существующим (--app в общем профиле).
-    log.info("Ожидание сигнала завершения от UI");
-    let start = std::time::Instant::now();
-    let mut seen = false;
-    let mut missing_since: Option<std::time::Instant> = None;
-    loop {
-        if ctx.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
-        let has_window = find_protofon_window();
-        if has_window { seen = true; missing_since = None; }
-        else if seen {
-            let since = *missing_since.get_or_insert_with(std::time::Instant::now);
-            if since.elapsed().as_secs() >= 8 { log.info("Окно приложения закрыто (watchdog), завершение"); break; }
-        } else if start.elapsed().as_secs() >= 25 {
-            log.info("Окно приложения не появилось, завершение"); break;
+        let browser = match webui::find_browser() {
+            Some(b) => b,
+            None => { show_blocking_error("Не найден Microsoft Edge или Google Chrome для отображения интерфейса."); std::process::exit(4); }
+        };
+        let profile = app_root.cache().join("webview");
+        let _ = std::fs::create_dir_all(&profile);
+        let browser_args = browser_args(&url, &profile);
+        let mut child = match std::process::Command::new(&browser).args(browser_args).spawn() {
+            Ok(c) => c,
+            Err(e) => { show_blocking_error(&format!("Не удалось запустить браузер: {e}")); std::process::exit(4); }
+        };
+        log.info(&format!("Окно приложения запущено ({})", browser.display()));
+        log.info("Ожидание сигнала завершения от UI");
+        let start = std::time::Instant::now();
+        let mut seen = false;
+        let mut brand_count = 0u8;
+        let mut last_brand = std::time::Instant::now();
+        let mut missing_since: Option<std::time::Instant> = None;
+        loop {
+            if ctx.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
+            let window = find_protofon_window();
+            if let Some(hwnd) = window {
+                if !seen || (brand_count < 3 && last_brand.elapsed().as_millis() > 900) {
+                    brand_window(hwnd, &app_root.root);
+                    brand_count = brand_count.saturating_add(1);
+                    last_brand = std::time::Instant::now();
+                }
+                seen = true; missing_since = None;
+            }
+            else if seen {
+                let since = *missing_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed().as_secs() >= 8 { log.info("Окно приложения закрыто (watchdog), завершение"); break; }
+            } else if start.elapsed().as_secs() >= 25 {
+                log.info("Окно приложения не появилось, завершение"); break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        let _ = child.kill();
     }
-    let _ = child.kill();
     stt::stop_server();
     let _ = llm_server::stop();
     log.info("Окно закрыто, завершение");
 }
 
-fn find_protofon_window() -> bool {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static FOUND: AtomicBool = AtomicBool::new(false);
+fn find_protofon_window() -> Option<*mut std::ffi::c_void> {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    static FOUND: AtomicIsize = AtomicIsize::new(0);
     #[link(name = "user32", kind = "raw-dylib")]
     extern "system" {
         fn EnumWindows(cb: extern "system" fn(*mut core::ffi::c_void, isize) -> i32, lparam: isize) -> i32;
@@ -132,13 +140,61 @@ fn find_protofon_window() -> bool {
         let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
         if n > 0 {
             let title = String::from_utf16_lossy(&buf[..n as usize]);
-            if title.to_uppercase().contains("PROTOFON") { FOUND.store(true, Ordering::SeqCst); return 0; }
+            if title.to_uppercase().contains("PROTOFON") { FOUND.store(hwnd as isize, Ordering::SeqCst); return 0; }
         }
         1
     }
-    FOUND.store(false, Ordering::SeqCst);
+    FOUND.store(0, Ordering::SeqCst);
     unsafe { EnumWindows(callback, 0); }
-    FOUND.load(Ordering::SeqCst)
+    let v = FOUND.load(Ordering::SeqCst);
+    if v == 0 { None } else { Some(v as *mut std::ffi::c_void) }
+}
+
+/// Фирменная окантовка окна: тёмный caption UI-kit, янтарная рамка, логотип
+/// в заголовке и на панели задач. Браузерное --app окно не позволяет убрать
+/// системный заголовок, поэтому брендируем DWM-атрибуты и иконку окна.
+fn brand_window(hwnd: *mut std::ffi::c_void, root: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "user32", kind = "raw-dylib")]
+        extern "system" {
+            fn LoadImageW(hinst: *mut std::ffi::c_void, name: *const u16, typ: u32, cx: i32, cy: i32, flags: u32) -> *mut std::ffi::c_void;
+            fn SendMessageW(hwnd: *mut std::ffi::c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+            fn SetClassLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
+            fn SetWindowTextW(hwnd: *mut std::ffi::c_void, text: *const u16) -> i32;
+        }
+        #[link(name = "dwmapi", kind = "raw-dylib")]
+        extern "system" {
+            fn DwmSetWindowAttribute(hwnd: *mut std::ffi::c_void, attr: u32, value: *const std::ffi::c_void, size: u32) -> i32;
+        }
+        let icon_path = root.join("assets").join("protofon.ico");
+        let wide_icon: Vec<u16> = icon_path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let title: Vec<u16> = "PROTOFON".encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let _ = SetWindowTextW(hwnd, title.as_ptr());
+            let big = LoadImageW(std::ptr::null_mut(), wide_icon.as_ptr(), 1, 256, 256, 0x10);
+            let small = LoadImageW(std::ptr::null_mut(), wide_icon.as_ptr(), 1, 32, 32, 0x10);
+            if !big.is_null() {
+                SendMessageW(hwnd, 0x0080, 1, big as isize);
+                SetClassLongPtrW(hwnd, -14, big as isize);
+            }
+            if !small.is_null() {
+                SendMessageW(hwnd, 0x0080, 0, small as isize);
+                SetClassLongPtrW(hwnd, -34, small as isize);
+            }
+            let dark: i32 = 1;
+            let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const i32 as *const std::ffi::c_void, 4);
+            let corner: i32 = 2;
+            let _ = DwmSetWindowAttribute(hwnd, 33, &corner as *const i32 as *const std::ffi::c_void, 4);
+            let border: u32 = 0x001980fe; // #fe8019
+            let _ = DwmSetWindowAttribute(hwnd, 34, &border as *const u32 as *const std::ffi::c_void, 4);
+            let caption: u32 = 0x001a1917; // #17191a
+            let _ = DwmSetWindowAttribute(hwnd, 35, &caption as *const u32 as *const std::ffi::c_void, 4);
+            let text: u32 = 0x00b2dbeb; // #ebdbb2
+            let _ = DwmSetWindowAttribute(hwnd, 36, &text as *const u32 as *const std::ffi::c_void, 4);
+        }
+    }
 }
 fn browser_args(url: &str, profile: &std::path::Path) -> Vec<String> {
     vec![
