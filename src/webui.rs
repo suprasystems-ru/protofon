@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::ipc::Ctx;
 
 pub const INDEX_HTML: &str = include_str!("ui/index.html");
-pub const LOGO_PNG: &[u8] = include_bytes!("../docs--PROTOFON/PROTOFON LOGO.png");
+pub const LOGO_PNG: &[u8] = include_bytes!("../docs--PROTOFON/Protofon logo orange.png");
 const _UI_REBUILD_MARKER: &str = "settings-ui-fixed";
 
 pub fn start(ctx: Arc<Ctx>) -> Result<u16, String> {
