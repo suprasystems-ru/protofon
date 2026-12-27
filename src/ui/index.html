@@ -17,8 +17,16 @@
   *{box-sizing:border-box;}
   html,body{height:100%;margin:0;background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-ui);font-size:13px;overflow:hidden;}
   body{display:flex;flex-direction:column;border:3px solid var(--accent-amber);}
-  header.top{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-crust);border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;-webkit-app-region:drag;}
-  header.top button, header.top input, header.top select, header.top .win-controls{-webkit-app-region:no-drag;}
+  header.top{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-crust);border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;cursor:default;user-select:none;}
+  .resize-grip{position:fixed;z-index:9999;background:transparent;}
+  .resize-grip.n{top:0;left:8px;right:8px;height:6px;cursor:ns-resize;}
+  .resize-grip.s{bottom:0;left:8px;right:8px;height:6px;cursor:ns-resize;}
+  .resize-grip.e{top:8px;right:0;bottom:8px;width:6px;cursor:ew-resize;}
+  .resize-grip.w{top:8px;left:0;bottom:8px;width:6px;cursor:ew-resize;}
+  .resize-grip.nw{top:0;left:0;width:10px;height:10px;cursor:nwse-resize;}
+  .resize-grip.ne{top:0;right:0;width:10px;height:10px;cursor:nesw-resize;}
+  .resize-grip.sw{bottom:0;left:0;width:10px;height:10px;cursor:nesw-resize;}
+  .resize-grip.se{bottom:0;right:0;width:10px;height:10px;cursor:nwse-resize;}
   .logo{display:flex;align-items:center;gap:8px;}
   .logo .mark{width:42px;height:42px;object-fit:contain;display:block;filter:drop-shadow(0 0 5px rgba(254,128,25,.35));}
   .icon{width:14px;height:14px;display:inline-block;vertical-align:-2px;flex:0 0 auto;color:currentColor;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:square;stroke-linejoin:miter;}
@@ -414,11 +422,22 @@
       if(e.target.closest("button,input,select,textarea,a,.win-controls")) return;
       const header=e.target.closest("header.top");
       if(header){
+        e.preventDefault();
         if(e.detail===2){ if(window.ipc) windowIpc("maximize"); else call("win_maximize",{}); }
         else if(e.button===0){ if(window.ipc) windowIpc("drag_window"); else call("win_drag",{}); }
         return;
       }
       if(window.ipc && e.button===0) windowIpc("mousedown:"+e.clientX+","+e.clientY);
+    });
+    ["n","s","e","w","nw","ne","sw","se"].forEach(function(edge){
+      const g=document.createElement("div");
+      g.className="resize-grip "+edge;
+      g.addEventListener("mousedown", function(e){
+        if(e.button!==0) return;
+        e.preventDefault(); e.stopPropagation();
+        call("win_resize", { edge: edge });
+      });
+      document.body.appendChild(g);
     });
   }
   function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }

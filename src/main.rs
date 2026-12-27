@@ -28,6 +28,7 @@ use std::sync::Arc;
 fn main() {
     // Единственный экземпляр: повторный запуск ярлыка не открывает лишнее окно.
     if !acquire_single_instance() { return; }
+    dismiss_startup_cursor();
     // 1. Root Resolver + блокирующая проверка прав.
     let app_root = match app_root::AppRoot::from_exe() {
         Ok(r) => r,
@@ -192,16 +193,19 @@ fn brand_window(hwnd: *mut std::ffi::c_void, root: &std::path::Path) {
             }
             let dark: i32 = 1;
             let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const i32 as *const std::ffi::c_void, 4);
-            let corner: i32 = 2;
+            let corner: i32 = 1; // DWMWCP_DONOTROUND — без внешнего контура DWM вокруг обрезанного окна
             let _ = DwmSetWindowAttribute(hwnd, 33, &corner as *const i32 as *const std::ffi::c_void, 4);
-            let border: u32 = 0x001980fe; // #fe8019
+            let border: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE — рисуем только 3px CSS-рамку внутри UI
             let _ = DwmSetWindowAttribute(hwnd, 34, &border as *const u32 as *const std::ffi::c_void, 4);
+            let ncrp: i32 = 1; // DWMNCRP_DISABLED — убрать неклиентскую полосу DWM над окном
+            let _ = DwmSetWindowAttribute(hwnd, 2, &ncrp as *const i32 as *const std::ffi::c_void, 4);
             let caption: u32 = 0x001a1917; // #17191a
             let _ = DwmSetWindowAttribute(hwnd, 35, &caption as *const u32 as *const std::ffi::c_void, 4);
             let text: u32 = 0x00b2dbeb; // #ebdbb2
             let _ = DwmSetWindowAttribute(hwnd, 36, &text as *const u32 as *const std::ffi::c_void, 4);
             let style = GetWindowLongPtrW(hwnd, -16);
-            let borderless = style & !(0x00C0_0000isize); // убрать WS_CAPTION
+            // Убираем WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME, чтобы убрать пустую полосу сверху
+            let borderless = style & !(0x00C0_0000isize | 0x0004_0000isize | 0x0080_0000isize | 0x0040_0000isize);
             if borderless != style {
                 SetWindowLongPtrW(hwnd, -16, borderless);
                 SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, 0x0027);
@@ -308,6 +312,19 @@ fn acquire_single_instance() -> bool {
         std::mem::forget(h);
     }
     true
+}
+
+/// Инициализирует очередь сообщений потока, чтобы Windows убрала курсор загрузки (IDC_APPSTARTING).
+fn dismiss_startup_cursor() {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32", kind = "raw-dylib")]
+        extern "system" {
+            fn PeekMessageW(msg: *mut u8, hwnd: *mut core::ffi::c_void, min: u32, max: u32, remove: u32) -> i32;
+        }
+        let mut msg = [0u8; 48];
+        unsafe { let _ = PeekMessageW(msg.as_mut_ptr(), std::ptr::null_mut(), 0, 0, 0); }
+    }
 }
 
 fn show_blocking_error(msg: &str) {

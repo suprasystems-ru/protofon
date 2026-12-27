@@ -30,6 +30,7 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "win_maximize" => win_action(ctx, "maximize"),
         "win_close" => { win_action(ctx, "close"); ctx.shutdown.store(true, std::sync::atomic::Ordering::SeqCst); ok("bye") },
         "win_drag" => win_action(ctx, "drag"),
+        "win_resize" => win_resize(ctx, &str_arg(&args, "edge")),
         "boot" => bootstrap(ctx),
         "state" => { let s = ctx.session(); let mut st = serde_json::to_value(s.state()).unwrap_or(serde_json::Value::Null); if let Ok(v) = serde_json::to_value(crate::postprocess::llm_server_status(&s)) { st["llm_server"] = v; } st },
         "dirs" => dirs(ctx),
@@ -250,7 +251,10 @@ fn win_action(ctx: &Arc<Ctx>, action: &str) -> Value {
             fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd: i32) -> i32;
             fn IsZoomed(hwnd: *mut core::ffi::c_void) -> i32;
             fn PostMessageW(hwnd: *mut core::ffi::c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
-            fn ReleaseCapture() -> i32;
+            fn GetCursorPos(pt: *mut WinPoint) -> i32;
+            fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
+            fn SetWindowPos(hwnd: *mut core::ffi::c_void, after: *mut core::ffi::c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+            fn GetAsyncKeyState(vkey: i32) -> i16;
         }
         unsafe {
             match action {
@@ -260,11 +264,132 @@ fn win_action(ctx: &Arc<Ctx>, action: &str) -> Value {
                 }
                 "close" => { PostMessageW(hwnd, 0x0010, 0, 0); }
                 "drag" => {
-                    ReleaseCapture();
-                    PostMessageW(hwnd, 0x00A1, 2, 0);
+                    if IsZoomed(hwnd) != 0 {
+                        return ok("zoomed");
+                    }
+                    if WIN_OP_ACTIVE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        return ok("busy");
+                    }
+                    let mut start_pt = WinPoint { x: 0, y: 0 };
+                    let mut start_wr = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+                    if GetCursorPos(&mut start_pt) == 0 || GetWindowRect(hwnd, &mut start_wr) == 0 {
+                        WIN_OP_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+                        return err("Не удалось получить координаты окна");
+                    }
+                    let h_copy = h;
+                    std::thread::spawn(move || {
+                        let hwnd = h_copy as *mut core::ffi::c_void;
+                        let mut last_x = start_pt.x;
+                        let mut last_y = start_pt.y;
+                        // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+                        const FLAGS: u32 = 0x0001 | 0x0004 | 0x0010 | 0x4000;
+                        loop {
+                            if (GetAsyncKeyState(0x01) as u16) & 0x8000 == 0 {
+                                break;
+                            }
+                            let mut cur = WinPoint { x: 0, y: 0 };
+                            if GetCursorPos(&mut cur) != 0 && (cur.x != last_x || cur.y != last_y) {
+                                last_x = cur.x;
+                                last_y = cur.y;
+                                let nx = start_wr.left + (cur.x - start_pt.x);
+                                let ny = start_wr.top + (cur.y - start_pt.y);
+                                SetWindowPos(hwnd, std::ptr::null_mut(), nx, ny, 0, 0, FLAGS);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(4));
+                        }
+                        WIN_OP_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+                    });
                 }
                 _ => return err("Неизвестное действие окна"),
             }
+        }
+    }
+    ok("ok")
+}
+
+#[cfg(windows)]
+static WIN_OP_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WinPoint { x: i32, y: i32 }
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WinRect { left: i32, top: i32, right: i32, bottom: i32 }
+
+fn win_resize(ctx: &Arc<Ctx>, edge: &str) -> Value {
+    #[cfg(windows)]
+    {
+        let h = ctx.window_hwnd.load(std::sync::atomic::Ordering::SeqCst);
+        if h == 0 {
+            return err("Окно не найдено");
+        }
+        let hwnd = h as *mut core::ffi::c_void;
+        #[link(name = "user32", kind = "raw-dylib")]
+        extern "system" {
+            fn IsZoomed(hwnd: *mut core::ffi::c_void) -> i32;
+            fn GetCursorPos(pt: *mut WinPoint) -> i32;
+            fn GetWindowRect(hwnd: *mut core::ffi::c_void, rect: *mut WinRect) -> i32;
+            fn SetWindowPos(hwnd: *mut core::ffi::c_void, after: *mut core::ffi::c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+            fn GetAsyncKeyState(vkey: i32) -> i16;
+        }
+        let edge = edge.to_string();
+        if !matches!(edge.as_str(), "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw") {
+            return err("Неизвестный край окна");
+        }
+        unsafe {
+            if IsZoomed(hwnd) != 0 { return ok("zoomed"); }
+            if WIN_OP_ACTIVE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return ok("busy");
+            }
+            let mut start_pt = WinPoint { x: 0, y: 0 };
+            let mut start_wr = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetCursorPos(&mut start_pt) == 0 || GetWindowRect(hwnd, &mut start_wr) == 0 {
+                WIN_OP_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+                return err("Не удалось получить координаты окна");
+            }
+            let min_w = 820i32;
+            let min_h = 560i32;
+            let h_copy = h;
+            std::thread::spawn(move || {
+                let hwnd = h_copy as *mut core::ffi::c_void;
+                let has_l = edge.contains('w');
+                let has_r = edge.contains('e');
+                let has_t = edge.contains('n');
+                let has_b = edge.contains('s');
+                let mut last_x = start_pt.x;
+                let mut last_y = start_pt.y;
+                // SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+                const FLAGS: u32 = 0x0004 | 0x0010 | 0x4000;
+                loop {
+                    if (GetAsyncKeyState(0x01) as u16) & 0x8000 == 0 {
+                        break;
+                    }
+                    let mut cur = WinPoint { x: 0, y: 0 };
+                    if GetCursorPos(&mut cur) != 0 && (cur.x != last_x || cur.y != last_y) {
+                        last_x = cur.x;
+                        last_y = cur.y;
+                        let dx = cur.x - start_pt.x;
+                        let dy = cur.y - start_pt.y;
+                        let mut l = start_wr.left;
+                        let mut t = start_wr.top;
+                        let mut r = start_wr.right;
+                        let mut b = start_wr.bottom;
+                        if has_l { l = (start_wr.left + dx).min(start_wr.right - min_w); }
+                        if has_r { r = (start_wr.right + dx).max(start_wr.left + min_w); }
+                        if has_t { t = (start_wr.top + dy).min(start_wr.bottom - min_h); }
+                        if has_b { b = (start_wr.bottom + dy).max(start_wr.top + min_h); }
+                        let w = (r - l).max(min_w);
+                        let h_px = (b - t).max(min_h);
+                        SetWindowPos(hwnd, std::ptr::null_mut(), l, t, w, h_px, FLAGS);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(4));
+                }
+                WIN_OP_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            });
         }
     }
     ok("ok")
