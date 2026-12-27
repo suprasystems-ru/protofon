@@ -34,7 +34,7 @@
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
   .spacer{flex:1;}
   .approot{font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .win-controls{display:none;align-items:center;gap:2px;margin-left:4px;}
+  .win-controls{display:flex;align-items:center;gap:2px;margin-left:4px;}
   .win-controls button{width:30px;height:26px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--border-subtle);color:var(--text-secondary);border-radius:var(--radius-sm);cursor:pointer;}
   .win-controls button:hover{background:var(--bg-surface);color:var(--text-primary);border-color:var(--accent-amber);}
   .win-controls button#btnWinClose:hover{background:var(--accent-danger);border-color:var(--accent-danger);color:#fff;}
@@ -400,11 +400,10 @@
   function call(cmd, args){ return fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:cmd,args:args||{}})}).then(r=>r.json()).catch(e=>({ok:false,error:"Ошибка связи с ядром: "+e})); }
   function windowIpc(msg){ if(window.ipc && window.ipc.postMessage) window.ipc.postMessage(msg); }
   function bindWindowControls(){
-    const wc=document.querySelector(".win-controls"); if(window.ipc && wc) wc.style.display="flex";
     const min=$("#btnWinMin"), max=$("#btnWinMax"), close=$("#btnWinClose");
-    if(min) min.addEventListener("click", function(e){ e.stopPropagation(); windowIpc("minimize"); });
-    if(max) max.addEventListener("click", function(e){ e.stopPropagation(); windowIpc("maximize"); });
-    if(close) close.addEventListener("click", function(e){ e.stopPropagation(); windowIpc("close"); });
+    if(min) min.addEventListener("click", function(e){ e.stopPropagation(); if(window.ipc) windowIpc("minimize"); else call("win_minimize",{}); });
+    if(max) max.addEventListener("click", function(e){ e.stopPropagation(); if(window.ipc) windowIpc("maximize"); else call("win_maximize",{}); });
+    if(close) close.addEventListener("click", function(e){ e.stopPropagation(); if(window.ipc) windowIpc("close"); else call("win_close",{}); });
     let lastMove=0;
     document.addEventListener("mousemove", function(e){
       if(!window.ipc) return;
@@ -415,8 +414,8 @@
       if(e.target.closest("button,input,select,textarea,a,.win-controls")) return;
       const header=e.target.closest("header.top");
       if(header){
-        if(e.detail===2){ windowIpc("maximize"); }
-        else if(e.button===0){ windowIpc("drag_window"); }
+        if(e.detail===2){ if(window.ipc) windowIpc("maximize"); else call("win_maximize",{}); }
+        else if(e.button===0){ if(window.ipc) windowIpc("drag_window"); else call("win_drag",{}); }
         return;
       }
       if(window.ipc && e.button===0) windowIpc("mousedown:"+e.clientX+","+e.clientY);

@@ -53,6 +53,7 @@ fn main() {
     let session = engine::Session::new(cfg.clone(), glossary, app_root.root.clone(), model_dir.clone());
     let ctx: Arc<ipc::Ctx> = Arc::new(ipc::Ctx {
         shutdown: std::sync::atomic::AtomicBool::new(false),
+        window_hwnd: std::sync::atomic::AtomicIsize::new(0),
         session: std::sync::Mutex::new(session),
         cfg: std::sync::Mutex::new(cfg),
         model_dir: std::sync::Mutex::new(model_dir),
@@ -103,6 +104,7 @@ fn main() {
             if ctx.shutdown.load(std::sync::atomic::Ordering::SeqCst) { break; }
             let window = find_protofon_window();
             if let Some(hwnd) = window {
+                ctx.window_hwnd.store(hwnd as isize, std::sync::atomic::Ordering::SeqCst);
                 if !seen || (brand_count < 3 && last_brand.elapsed().as_millis() > 900) {
                     brand_window(hwnd, &app_root.root);
                     brand_count = brand_count.saturating_add(1);
@@ -150,9 +152,8 @@ fn find_protofon_window() -> Option<*mut std::ffi::c_void> {
     if v == 0 { None } else { Some(v as *mut std::ffi::c_void) }
 }
 
-/// Фирменная окантовка окна: тёмный caption UI-kit, янтарная рамка, логотип
-/// в заголовке и на панели задач. Браузерное --app окно не позволяет убрать
-/// системный заголовок, поэтому брендируем DWM-атрибуты и иконку окна.
+/// Фирменная окантовка окна: убираем системный заголовок WS_CAPTION у Edge --app,
+/// оставляем фирменный UI-kit header, янтарную рамку, тень и оранжевую иконку на панели задач.
 fn brand_window(hwnd: *mut std::ffi::c_void, root: &std::path::Path) {
     #[cfg(windows)]
     {
@@ -163,6 +164,9 @@ fn brand_window(hwnd: *mut std::ffi::c_void, root: &std::path::Path) {
             fn SendMessageW(hwnd: *mut std::ffi::c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
             fn SetClassLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
             fn SetWindowTextW(hwnd: *mut std::ffi::c_void, text: *const u16) -> i32;
+            fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
+            fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
+            fn SetWindowPos(hwnd: *mut std::ffi::c_void, after: *mut std::ffi::c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         }
         #[link(name = "dwmapi", kind = "raw-dylib")]
         extern "system" {
@@ -193,6 +197,12 @@ fn brand_window(hwnd: *mut std::ffi::c_void, root: &std::path::Path) {
             let _ = DwmSetWindowAttribute(hwnd, 35, &caption as *const u32 as *const std::ffi::c_void, 4);
             let text: u32 = 0x00b2dbeb; // #ebdbb2
             let _ = DwmSetWindowAttribute(hwnd, 36, &text as *const u32 as *const std::ffi::c_void, 4);
+            let style = GetWindowLongPtrW(hwnd, -16);
+            let borderless = style & !(0x00C0_0000isize); // убрать WS_CAPTION
+            if borderless != style {
+                SetWindowLongPtrW(hwnd, -16, borderless);
+                SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, 0x0027);
+            }
         }
     }
 }

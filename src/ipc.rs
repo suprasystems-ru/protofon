@@ -8,6 +8,7 @@ use crate::speakers::SpeakerBook;
 
 pub struct Ctx {
     pub shutdown: std::sync::atomic::AtomicBool,
+    pub window_hwnd: std::sync::atomic::AtomicIsize,
     pub session: std::sync::Mutex<Arc<Session>>,
     pub cfg: std::sync::Mutex<Config>,
     pub model_dir: std::sync::Mutex<std::path::PathBuf>,
@@ -25,6 +26,10 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
     match cmd {
         "ping" => ok("pong"),
         "window_closed" => { ctx.shutdown.store(true, std::sync::atomic::Ordering::SeqCst); ok("bye") },
+        "win_minimize" => win_action(ctx, "minimize"),
+        "win_maximize" => win_action(ctx, "maximize"),
+        "win_close" => { win_action(ctx, "close"); ctx.shutdown.store(true, std::sync::atomic::Ordering::SeqCst); ok("bye") },
+        "win_drag" => win_action(ctx, "drag"),
         "boot" => bootstrap(ctx),
         "state" => { let s = ctx.session(); let mut st = serde_json::to_value(s.state()).unwrap_or(serde_json::Value::Null); if let Ok(v) = serde_json::to_value(crate::postprocess::llm_server_status(&s)) { st["llm_server"] = v; } st },
         "dirs" => dirs(ctx),
@@ -232,6 +237,38 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
     }
 }
 
+fn win_action(ctx: &Arc<Ctx>, action: &str) -> Value {
+    #[cfg(windows)]
+    {
+        let h = ctx.window_hwnd.load(std::sync::atomic::Ordering::SeqCst);
+        if h == 0 {
+            return err("Окно не найдено");
+        }
+        let hwnd = h as *mut core::ffi::c_void;
+        #[link(name = "user32", kind = "raw-dylib")]
+        extern "system" {
+            fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd: i32) -> i32;
+            fn IsZoomed(hwnd: *mut core::ffi::c_void) -> i32;
+            fn PostMessageW(hwnd: *mut core::ffi::c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+            fn ReleaseCapture() -> i32;
+        }
+        unsafe {
+            match action {
+                "minimize" => { ShowWindow(hwnd, 6); }
+                "maximize" => {
+                    if IsZoomed(hwnd) != 0 { ShowWindow(hwnd, 9); } else { ShowWindow(hwnd, 3); }
+                }
+                "close" => { PostMessageW(hwnd, 0x0010, 0, 0); }
+                "drag" => {
+                    ReleaseCapture();
+                    PostMessageW(hwnd, 0x00A1, 2, 0);
+                }
+                _ => return err("Неизвестное действие окна"),
+            }
+        }
+    }
+    ok("ok")
+}
 
 fn ok(msg: &str) -> Value { json!({ "ok": true, "message": msg }) }
 fn err(msg: &str) -> Value { json!({ "ok": false, "error": msg }) }
