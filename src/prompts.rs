@@ -12,15 +12,18 @@ pub struct PromptTemplate {
 
 pub const DEFAULT_REFINE_ID: &str = "refine";
 pub const DEFAULT_PROTOCOL_ID: &str = "protocol";
+pub const DEFAULT_PII_ID: &str = "pii";
 
 pub const BUILTIN_REFINE: &str = "Ты — редактор расшифровок встреч на русском языке.\nИсправь пунктуацию, заглавные буквы, разбей на абзацы и убери слова-паразиты, не меняя смысл.\nВерни только отредактированный текст без пояснений.\n\nДата: {{date}}\n{{glossary}}\n\nРасшифровка:\n{{transcript}}";
 
 pub const BUILTIN_PROTOCOL: &str = "Ты — секретарь встречи. Составь протокол встречи на русском языке по расшифровке.\nСтруктура:\n# Протокол встречи\n## Краткое резюме\n## Участники (если упоминаются)\n## Обсуждённые вопросы и решения\n## Задачи и ответственные\n## Договорённости и сроки\n\nПиши только факты из расшифровки, не придумывай.\nДата: {{date}}\n{{glossary}}\n\nРасшифровка:\n{{transcript}}";
+pub const BUILTIN_PII: &str = "Ты — специалист по защите персональных данных.\nНайди в тексте персональные данные и разметь их строго по правилам:\n- ФИО целиком (имя, отчество, фамилия) → [ФИО:исходное значение]\n- отдельная фамилия → [ФАМИЛИЯ:исходное значение]\n- адрес электронной почты → [EMAIL:исходное значение]\n- телефонный номер → [ТЕЛЕФОН:исходное значение]\nОстальной текст не меняй, не сокращай и не перефразируй.\nВерни только обработанный текст без пояснений.\n\nДата: {{date}}\n\nТекст:\n{{transcript}}";
 
 pub fn default_templates() -> Vec<PromptTemplate> {
     vec![
         PromptTemplate { id: DEFAULT_REFINE_ID.into(), name: "Литературная обработка текста".into(), body: BUILTIN_REFINE.into(), builtin: true },
         PromptTemplate { id: DEFAULT_PROTOCOL_ID.into(), name: "Протокол встречи".into(), body: BUILTIN_PROTOCOL.into(), builtin: true },
+        PromptTemplate { id: DEFAULT_PII_ID.into(), name: "Очистка персональных данных".into(), body: BUILTIN_PII.into(), builtin: true },
     ]
 }
 
@@ -54,7 +57,7 @@ pub fn save(dir: &Path, t: &PromptTemplate) -> Result<(), String> {
 }
 
 pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
-    if id == DEFAULT_REFINE_ID || id == DEFAULT_PROTOCOL_ID { return Err("Встроенный шаблон удалить нельзя".into()); }
+    if id == DEFAULT_REFINE_ID || id == DEFAULT_PROTOCOL_ID || id == DEFAULT_PII_ID { return Err("Встроенный шаблон удалить нельзя".into()); }
     let path = dir.join(format!("{}.md", sanitize_id(id)));
     match std::fs::remove_file(path) { Ok(_) => Ok(()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e.to_string()) }
 }
@@ -84,9 +87,10 @@ mod tests {
         std::fs::write(dir.join("protocol.md"), "custom protocol").unwrap();
 
         let templates = load_all(&dir);
-        assert_eq!(templates.iter().filter(|t| t.builtin).count(), 2);
+        assert_eq!(templates.iter().filter(|t| t.builtin).count(), 3);
         assert_eq!(templates[0].id, DEFAULT_REFINE_ID);
         assert_eq!(templates[1].id, DEFAULT_PROTOCOL_ID);
+        assert_eq!(templates[2].id, DEFAULT_PII_ID);
         assert_eq!(templates[1].body, "custom protocol");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -101,5 +105,24 @@ mod tests {
         reset_default(&dir, DEFAULT_REFINE_ID).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("refine.md")).unwrap(), BUILTIN_REFINE);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_default_restores_builtin_pii_body() {
+        let dir = std::env::temp_dir().join(format!("protofon-prompts-pii-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pii.md"), "custom pii").unwrap();
+
+        reset_default(&dir, DEFAULT_PII_ID).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("pii.md")).unwrap(), BUILTIN_PII);
+        assert!(delete(&dir, DEFAULT_PII_ID).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builtin_pii_contains_transcript_and_date_variables() {
+        assert!(BUILTIN_PII.contains("{{transcript}}"));
+        assert!(BUILTIN_PII.contains("{{date}}"));
     }
 }
