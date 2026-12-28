@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::engine::{Phase, Session};
 use crate::llm::{self, LlmRequest};
 use crate::prompts;
+use crate::chunking;
 
 /// Выгружает локальный STT (вызывается при переходе в PostProcessing).
 pub fn unload_stt(session: &Arc<Session>) {
@@ -54,43 +55,135 @@ pub fn cooldown_llm(_session: &Arc<Session>) -> Result<(), String> { crate::llm_
 pub struct PostprocessOutput {
     pub text: String,
     pub prompt_id: String,
+    pub warnings: Vec<String>,
 }
 
-/// Запускает постобработку: формирует запрос по шаблону и возвращает текст.
-pub fn run(session: &Arc<Session>, prompt_id: &str, transcript_override: Option<&str>, transcript: &str) -> Result<PostprocessOutput, String> {
-    // Переход в PostProcessing: выгружаем STT.
+const PROTOCOL_SYSTEM: &str = "Ты — помощник по протоколированию встреч. Отвечай на русском языке.";
+const PII_SYSTEM: &str = "Ты — специалист по защите персональных данных. Верни только обработанный текст без пояснений. Заменяй: ФИО целиком → [ФИО:исходное значение], отдельную фамилию → [ФАМИЛИЯ:исходное значение], email → [EMAIL:исходное значение], телефон → [ТЕЛЕФОН:исходное значение]. Остальной текст не изменяй, не сокращай и не перефразируй.";
+
+pub fn stage_for_prompt(prompt_id: &str) -> llm::Stage {
+    match prompt_id {
+        "protocol" => llm::Stage::Protocol,
+        "pii" => llm::Stage::Pii,
+        _ => llm::Stage::Refine,
+    }
+}
+
+pub fn choose_stage_input(stage: llm::Stage, selection: Option<&str>, raw: &str, refined: Option<&str>, working: Option<&str>) -> String {
+    if let Some(sel) = selection { return sel.to_string(); }
+    match stage {
+        llm::Stage::Refine => raw.to_string(),
+        llm::Stage::Pii | llm::Stage::Protocol => {
+            if let Some(r) = refined { r.to_string() }
+            else if let Some(w) = working { w.to_string() }
+            else { raw.to_string() }
+        }
+    }
+}
+
+fn max_tokens_for(body: &str) -> u32 {
+    let tokens = body.chars().count() as f32 / chunking::CHARS_PER_TOKEN;
+    (tokens * 1.5 + 128.0).round().clamp(256.0, 4096.0) as u32
+}
+
+pub fn clean_llm_output(raw: &str, prompt_id: &str) -> String {
+    let mut clean = raw.trim().to_string();
+    if clean.starts_with("```") {
+        clean = clean.trim_matches('`').trim().to_string();
+        if let Some(rest) = clean.split_once('\n') { clean = rest.1.trim().to_string(); }
+    }
+    let prefixes: &[&str] = if prompt_id == "pii" {
+        &["Обработанный текст:", "Очищенный текст:", "Текст:"]
+    } else if prompt_id == "refine" {
+        &["Расшифровка:", "Очищенный текст:", "Отредактированный текст:", "Текст:"]
+    } else { &[] };
+    for p in prefixes {
+        if let Some(rest) = clean.strip_prefix(p) { clean = rest.trim_start().to_string(); }
+    }
+    clean
+}
+
+fn rendered_chunk_prompt(template: &str, body: &str, context: &str, glossary: &str, date: &str) -> String {
+    let base = crate::prompts::render(template, body, glossary, date);
+    if context.trim().is_empty() { base } else {
+        format!("Контекст предыдущего фрагмента (только для связности, НЕ включай его в ответ):\n{context}\n\n{base}")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_engine(
+    prompt_id: &str,
+    input: &str,
+    template_body: &str,
+    glossary: &str,
+    date: &str,
+    engine: &dyn llm::LlmEngine,
+    local: bool,
+    ctx_size: u32,
+    chunk_ratio: f32,
+    chunk_overlap_chars: usize,
+    dict: &crate::pii::PiiDictionary,
+) -> Result<PostprocessOutput, String> {
+    let stage = stage_for_prompt(prompt_id);
+    let chunked = match stage {
+        llm::Stage::Pii => true,
+        llm::Stage::Refine => local,
+        llm::Stage::Protocol => false,
+    };
+    let system = if stage == llm::Stage::Pii { PII_SYSTEM } else { PROTOCOL_SYSTEM };
+    let mut text = if chunked {
+        let max_chars = chunking::max_chars(ctx_size, chunk_ratio);
+        let chunks = chunking::chunk_text(input, max_chars, chunk_overlap_chars);
+        if chunks.is_empty() { return Err("Нет текста для обработки".into()); }
+        let total = chunks.len();
+        let mut out = String::new();
+        for (idx, ch) in chunks.iter().enumerate() {
+            let prompt = rendered_chunk_prompt(template_body, &ch.body, &ch.context, glossary, date);
+            let req = LlmRequest { system: system.to_string(), prompt, max_tokens: max_tokens_for(&ch.body) };
+            let raw = engine.generate(&req).map_err(|e| format!("Ошибка LLM на чанке {} из {}: {e}", idx + 1, total))?;
+            out.push_str(&clean_llm_output(&raw, prompt_id));
+            if idx + 1 < total { out.push_str(&ch.join_with_next); }
+        }
+        out
+    } else {
+        let prompt = crate::prompts::render(template_body, input, glossary, date);
+        let max_tokens = if stage == llm::Stage::Protocol { 2048 } else { max_tokens_for(input) };
+        let req = LlmRequest { system: system.to_string(), prompt, max_tokens };
+        let raw = engine.generate(&req)?;
+        clean_llm_output(&raw, prompt_id)
+    };
+    let mut warnings = Vec::new();
+    if stage == llm::Stage::Pii {
+        let (processed, warns) = crate::pii::postprocess_pii_output(&text, dict);
+        text = processed;
+        warnings = warns;
+    }
+    Ok(PostprocessOutput { text, prompt_id: prompt_id.to_string(), warnings })
+}
+
+pub fn run_stage(session: &Arc<Session>, prompt_id: &str, input: &str) -> Result<PostprocessOutput, String> {
     let prev_phase = *session.phase.lock().unwrap();
     if prev_phase == Phase::Recording { return Err("Сначала остановите запись".into()); }
     *session.phase.lock().unwrap() = Phase::PostProcessing;
     unload_stt(session);
-
-    let result = (|| -> Result<String, String> {
+    let result = (|| -> Result<PostprocessOutput, String> {
         let templates = prompts::load_all(&session.app_root.join("prompts"));
         let tpl = templates.iter().find(|t| t.id == prompt_id).ok_or_else(|| format!("Шаблон «{prompt_id}» не найден"))?;
-        let date = crate::util::now_iso();
-        let text_for_llm = transcript_override.unwrap_or(transcript);
+        let stage = stage_for_prompt(prompt_id);
+        let (engine, local) = llm::create_for_stage(&session.cfg, &session.model_dir, stage)?;
         let glossary = session.glossary.lock().unwrap().to_glossary_text();
-        let user_prompt = prompts::render(&tpl.body, text_for_llm, &glossary, &date);
-        let engine = llm::create(&session.cfg, &session.model_dir)?;
-        let system = "Ты — помощник по протоколированию встреч. Отвечай на русском языке.".to_string();
-        let req = LlmRequest { system, prompt: user_prompt, max_tokens: 2048 };
-        let out = engine.generate(&req)?;
-        let mut clean = out.trim().to_string();
-        if clean.starts_with("```") {
-            clean = clean.trim_matches('`').trim().to_string();
-            if let Some(rest) = clean.split_once('\n') { clean = rest.1.trim().to_string(); }
-        }
-        if prompt_id == "refine" {
-            for p in ["Расшифровка:", "Очищенный текст:", "Отредактированный текст:", "Текст:"] {
-                if let Some(rest) = clean.strip_prefix(p) { clean = rest.trim_start().to_string(); }
-            }
-        }
-        Ok(clean)
+        let dict = if stage == llm::Stage::Pii { crate::pii::PiiDictionary::load(&session.app_root)? } else { crate::pii::PiiDictionary::default() };
+        let date = crate::util::now_iso();
+        run_engine(prompt_id, input, &tpl.body, &glossary, &date, engine.as_ref(), local, session.cfg.llm_ctx_size, session.cfg.llm_chunk_ratio, session.cfg.llm_chunk_overlap_chars, &dict)
     })();
-
     *session.phase.lock().unwrap() = Phase::Idle;
     unload_llm(session);
-    result.map(|text| PostprocessOutput { text, prompt_id: prompt_id.to_string() })
+    result
+}
+
+pub fn run(session: &Arc<Session>, prompt_id: &str, transcript_override: Option<&str>, transcript: &str) -> Result<PostprocessOutput, String> {
+    let input = transcript_override.unwrap_or(transcript);
+    run_stage(session, prompt_id, input)
 }
 
 /// Собирает весь транскрипт из сегментов (raw или refined).
@@ -132,4 +225,93 @@ pub fn to_srt(session: &Arc<Session>, view: &str, include_speaker: bool) -> Stri
         idx += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct FakeEngine {
+        calls: Arc<Mutex<Vec<LlmRequest>>>,
+        reply: Box<dyn Fn(&LlmRequest) -> String + Send + Sync>,
+    }
+    impl llm::LlmEngine for FakeEngine {
+        fn name(&self) -> &str { "fake" }
+        fn generate(&self, req: &LlmRequest) -> Result<String, String> {
+            self.calls.lock().unwrap().push(req.clone());
+            Ok((self.reply)(req))
+        }
+    }
+    fn fake(calls: &Arc<Mutex<Vec<LlmRequest>>>, reply: impl Fn(&LlmRequest) -> String + Send + Sync + 'static) -> FakeEngine {
+        FakeEngine { calls: calls.clone(), reply: Box::new(reply) }
+    }
+
+    #[test]
+    fn local_refine_splits_long_text_into_chunks() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let engine = fake(&calls, |_| "ОТВЕТ".to_string());
+        let input = "строка\n".repeat(300);
+        let out = run_engine("refine", &input, "{{transcript}}", "", "2026", &engine, true, 1000, 0.5, 10, &crate::pii::PiiDictionary::default()).unwrap();
+        assert!(calls.lock().unwrap().len() > 1);
+        assert!(out.text.contains("ОТВЕТ"));
+    }
+
+    #[test]
+    fn cloud_refine_and_protocol_are_single_calls() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let engine = fake(&calls, |_| "ОК".to_string());
+        let input = "строка\n".repeat(300);
+        run_engine("refine", &input, "{{transcript}}", "", "2026", &engine, false, 1000, 0.5, 10, &crate::pii::PiiDictionary::default()).unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        run_engine("protocol", "АКТУАЛЬНЫЙ ТЕКСТ", "{{transcript}}", "", "2026", &engine, false, 1000, 0.5, 10, &crate::pii::PiiDictionary::default()).unwrap();
+        let calls_guard = calls.lock().unwrap();
+        assert_eq!(calls_guard.len(), 2);
+        assert!(calls_guard[1].prompt.contains("АКТУАЛЬНЫЙ ТЕКСТ"));
+    }
+
+    #[test]
+    fn pii_runs_chunks_numbers_markers_and_applies_dictionary() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let engine = fake(&calls, |_| "[ФИО:Иван Петров] звонил, почта ivan@example.com, секрет".to_string());
+        let mut dict = crate::pii::PiiDictionary::default();
+        dict.add("секрет", "[СКРЫТО]", true).unwrap();
+        let input = "строка\n".repeat(300);
+        let out = run_engine("pii", &input, "{{transcript}}", "", "2026", &engine, true, 1000, 0.5, 10, &dict).unwrap();
+        assert!(calls.lock().unwrap().len() > 1);
+        assert!(out.text.matches("[ФИО_1]").count() >= 2);
+        assert!(out.text.contains("[СКРЫТО]"));
+        assert!(out.warnings.iter().any(|w| w.contains("email")));
+    }
+
+    #[test]
+    fn choose_stage_input_prefers_latest_working_text() {
+        assert_eq!(choose_stage_input(llm::Stage::Refine, None, "RAW", Some("REF"), Some("WORK")), "RAW");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, "RAW", Some("PII"), Some("WORK")), "PII");
+        assert_eq!(choose_stage_input(llm::Stage::Pii, None, "RAW", None, Some("WORK")), "WORK");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, "RAW", None, None), "RAW");
+        assert_eq!(choose_stage_input(llm::Stage::Pii, Some("SEL"), "RAW", Some("REF"), None), "SEL");
+    }
+
+    #[test]
+    fn refined_file_overwrite_is_seen_by_protocol_input() {
+        let root = std::env::temp_dir().join(format!("protofon-stage-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let raw = "RAW";
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, None, None), "RAW");
+        crate::engine::save_archive_processed(&root, "a.txt", "refined", "REFINE").unwrap();
+        let refined = crate::engine::read_archive_processed(&root, "a.txt", "refined");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, refined.as_deref(), None), "REFINE");
+        crate::engine::save_archive_processed(&root, "a.txt", "refined", "PII").unwrap();
+        let refined = crate::engine::read_archive_processed(&root, "a.txt", "refined");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, refined.as_deref(), None), "PII");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn clean_llm_output_strips_fences_and_prefixes() {
+        assert_eq!(clean_llm_output("```text\nПривет\n```", "refine"), "Привет");
+        assert_eq!(clean_llm_output("Очищенный текст: Привет", "pii"), "Привет");
+    }
 }
