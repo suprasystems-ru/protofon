@@ -16,6 +16,7 @@ mod llm_server;
 mod logging;
 mod models;
 mod phonetic;
+mod pii;
 mod postprocess;
 mod speakers;
 mod prompts;

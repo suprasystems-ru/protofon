@@ -490,7 +490,7 @@ pub fn apply_dictionary(text: &str, dict: &PiiDictionary) -> String {
         .collect();
     entries.sort_by(|a, b| b.from.trim().chars().count().cmp(&a.from.trim().chars().count()));
     for e in entries {
-        let pattern = format!("(?i)\b{}\b", regex::escape(e.from.trim()));
+        let pattern = format!(r"(?i)\b{}\b", regex::escape(e.from.trim()));
         let Ok(re) = regex::Regex::new(&pattern) else { continue; };
         let to = e.to.trim().to_string();
         out = re.replace_all(&out, move |_: &regex::Captures| to.clone()).into_owned();
@@ -538,7 +538,7 @@ fn normalize_key(cat: PiiCategory, value: &str) -> String {
 }
 
 fn marker_regex() -> regex::Regex {
-    regex::Regex::new(r"(?i)\[\s*(ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)\s*(?:_(\d+)|:\s*([^\]\r\n]+?)\s*\]").expect("валидный regex маркеров ПДн")
+    regex::Regex::new(r"(?i)\[\s*(ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)\s*(?:_(\d+)|:\s*([^\]\r\n]+?)\s*)\]").expect("валидный regex маркеров ПДн")
 }
 
 /// Превращает `[ФИО:Иван Иванов]` в `[ФИО_1]` и нормализует готовые `[КАТЕГОРИЯ_N]`.
