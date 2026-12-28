@@ -35,6 +35,21 @@ pub struct Config {
     pub llm_cloud_url: String,
     pub llm_cloud_key: String,
     pub llm_cloud_model: String,
+    /// Модель этапа рефайнинга: "" = как основная LLM, "cloud" = облачная, иначе путь к GGUF.
+    #[serde(default)]
+    pub refine_model: String,
+    /// Модель этапа протокола: "" = как основная LLM, "cloud" = облачная, иначе путь к GGUF.
+    #[serde(default)]
+    pub protocol_model: String,
+    /// Локальная модель очистки ПДн: "" = основная локальная, иначе путь к GGUF. "cloud" запрещён.
+    #[serde(default)]
+    pub pii_model: String,
+    /// Доля контекстного окна на один чанк (0.05..0.9).
+    #[serde(default = "default_chunk_ratio")]
+    pub llm_chunk_ratio: f32,
+    /// Перекрытие-контекст между чанками, символов.
+    #[serde(default = "default_chunk_overlap_chars")]
+    pub llm_chunk_overlap_chars: usize,
     /// Число слоёв на GPU для локальной LLM (0 = CPU, 999 = все слои, 1..n = Hybrid).
     pub llm_gpu_layers: i32,
     /// Путь к исполняемым файлам движков (llama-cli, sherpa-onnx, llama-cli).
@@ -100,6 +115,11 @@ impl Default for Config {
             llm_cloud_url: String::new(),
             llm_cloud_key: String::new(),
             llm_cloud_model: String::new(),
+            refine_model: String::new(),
+            protocol_model: String::new(),
+            pii_model: String::new(),
+            llm_chunk_ratio: 0.5,
+            llm_chunk_overlap_chars: 300,
             llm_gpu_layers: 0,
             engines_dir: root.join("engines").to_string_lossy().to_string(),
             chunk_ms: 4000,
@@ -123,6 +143,8 @@ impl Default for Config {
 }
 
 fn default_true() -> bool { true }
+fn default_chunk_ratio() -> f32 { 0.5 }
+fn default_chunk_overlap_chars() -> usize { 300 }
 fn default_speaker_threshold() -> f32 { 0.75 }
 fn default_speaker_window() -> f32 { 0.15 }
 
@@ -141,4 +163,41 @@ impl Config {
     pub fn exports_dir_path(&self) -> PathBuf { PathBuf::from(&self.exports_dir) }
     pub fn stt_mode(&self) -> &str { if self.stt_inference_mode.trim().is_empty() { &self.inference_mode } else { &self.stt_inference_mode } }
     pub fn llm_mode(&self) -> &str { if self.llm_inference_mode.trim().is_empty() { &self.inference_mode } else { &self.llm_inference_mode } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_config_without_new_fields_gets_defaults() {
+        let path = std::env::temp_dir().join(format!("protofon-config-old-{}.toml", std::process::id()));
+        std::fs::write(&path, r#"models_dir = "m""#).unwrap();
+        let cfg = Config::load(&path);
+        assert_eq!(cfg.refine_model, "");
+        assert_eq!(cfg.protocol_model, "");
+        assert_eq!(cfg.pii_model, "");
+        assert_eq!(cfg.llm_chunk_ratio, 0.5);
+        assert_eq!(cfg.llm_chunk_overlap_chars, 300);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn new_config_fields_round_trip() {
+        let path = std::env::temp_dir().join(format!("protofon-config-new-{}.toml", std::process::id()));
+        let mut cfg = Config::default();
+        cfg.refine_model = "D:/models/a.gguf".into();
+        cfg.protocol_model = "cloud".into();
+        cfg.pii_model = "D:/models/pii.gguf".into();
+        cfg.llm_chunk_ratio = 0.6;
+        cfg.llm_chunk_overlap_chars = 450;
+        cfg.save(&path).unwrap();
+        let loaded = Config::load(&path);
+        assert_eq!(loaded.refine_model, "D:/models/a.gguf");
+        assert_eq!(loaded.protocol_model, "cloud");
+        assert_eq!(loaded.pii_model, "D:/models/pii.gguf");
+        assert_eq!(loaded.llm_chunk_ratio, 0.6);
+        assert_eq!(loaded.llm_chunk_overlap_chars, 450);
+        let _ = std::fs::remove_file(&path);
+    }
 }

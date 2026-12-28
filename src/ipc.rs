@@ -501,6 +501,11 @@ fn save_config(ctx: &Arc<Ctx>, args: &Value) -> Value {
     if let Some(v) = args.get("llm_cloud_url").and_then(|x| x.as_str()) { cfg.llm_cloud_url = v.to_string(); }
     if let Some(v) = args.get("llm_cloud_key").and_then(|x| x.as_str()) { cfg.llm_cloud_key = v.to_string(); }
     if let Some(v) = args.get("llm_cloud_model").and_then(|x| x.as_str()) { cfg.llm_cloud_model = v.to_string(); }
+    if let Some(v) = args.get("refine_model").and_then(|x| x.as_str()) { cfg.refine_model = v.to_string(); }
+    if let Some(v) = args.get("protocol_model").and_then(|x| x.as_str()) { cfg.protocol_model = v.to_string(); }
+    if let Some(v) = args.get("pii_model").and_then(|x| x.as_str()) { cfg.pii_model = v.to_string(); }
+    if let Some(v) = args.get("llm_chunk_ratio").and_then(|x| x.as_f64()) { cfg.llm_chunk_ratio = (v as f32).clamp(0.05, 0.9); }
+    if let Some(v) = args.get("llm_chunk_overlap_chars").and_then(|x| x.as_u64()) { cfg.llm_chunk_overlap_chars = v as usize; }
     if let Some(v) = args.get("llm_gpu_layers").and_then(|x| x.as_i64()) { cfg.llm_gpu_layers = v as i32; }
     if let Some(v) = args.get("chunk_ms").and_then(|x| x.as_u64()) { cfg.chunk_ms = v as u32; }
     if let Some(v) = args.get("overlap_ms").and_then(|x| x.as_u64()) { cfg.overlap_ms = v as u32; }
