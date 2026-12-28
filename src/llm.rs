@@ -124,13 +124,75 @@ pub struct LlamaServerEngine {
     pub port: u16,
     pub gpu_layers: i32,
     pub idle_seconds: u32,
+    pub ctx_size: u32,
 }
 
 impl LlmEngine for LlamaServerEngine {
     fn name(&self) -> &str { "llama.cpp (сервер)" }
     fn generate(&self, req: &LlmRequest) -> Result<String, String> {
-        crate::llm_server::chat(&self.exe, &self.model, self.port, self.gpu_layers, self.idle_seconds, &req.system, &req.prompt, req.max_tokens)
+        crate::llm_server::chat(&self.exe, &self.model, self.port, self.gpu_layers, self.idle_seconds, self.ctx_size, &req.system, &req.prompt, req.max_tokens)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage { Refine, Protocol, Pii }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageModel {
+    Local { exe: PathBuf, model: PathBuf, port: u16, gpu_layers: i32, idle_seconds: u32, ctx_size: u32 },
+    Cloud { base_url: String, api_key: String, model: String },
+}
+
+impl StageModel {
+    pub fn is_local(&self) -> bool { matches!(self, StageModel::Local { .. }) }
+    pub fn into_engine(self) -> Box<dyn LlmEngine> {
+        match self {
+            StageModel::Local { exe, model, port, gpu_layers, idle_seconds, ctx_size } => Box::new(LlamaServerEngine { exe, model, port, gpu_layers, idle_seconds, ctx_size }),
+            StageModel::Cloud { base_url, api_key, model } => Box::new(OpenAiCompatEngine { base_url, api_key, model }),
+        }
+    }
+}
+
+pub fn resolve_stage(cfg: &crate::config::Config, models_dir: &std::path::Path, stage: Stage) -> Result<StageModel, String> {
+    let raw = match stage {
+        Stage::Refine => cfg.refine_model.trim(),
+        Stage::Protocol => cfg.protocol_model.trim(),
+        Stage::Pii => cfg.pii_model.trim(),
+    };
+    let wants_cloud = raw.eq_ignore_ascii_case("cloud");
+    if stage == Stage::Pii && wants_cloud {
+        return Err("Очистка ПДн доступна только локальной моделью".into());
+    }
+    let use_cloud = match stage {
+        Stage::Pii => false,
+        Stage::Refine | Stage::Protocol => wants_cloud || (raw.is_empty() && cfg.llm_engine == "cloud"),
+    };
+    if use_cloud {
+        if cfg.llm_cloud_url.trim().is_empty() { return Err("Не указан base_url облачного LLM".into()); }
+        return Ok(StageModel::Cloud { base_url: cfg.llm_cloud_url.clone(), api_key: cfg.llm_cloud_key.clone(), model: cfg.llm_cloud_model.clone() });
+    }
+    let model = if !raw.is_empty() && !wants_cloud {
+        PathBuf::from(raw)
+    } else if !cfg.llm_model_path.trim().is_empty() {
+        PathBuf::from(&cfg.llm_model_path)
+    } else {
+        pick_gguf(models_dir).ok_or_else(|| "Не найден локальный файл LLM (GGUF). Укажите путь в настройках или скачайте модель.".to_string())?
+    };
+    if !model.exists() { return Err(format!("Файл модели LLM не найден: {}", model.display())); }
+    Ok(StageModel::Local {
+        exe: resolve_server_exe(cfg),
+        model,
+        port: cfg.llm_server_port,
+        gpu_layers: cfg.llm_gpu_layers,
+        idle_seconds: cfg.llm_idle_seconds,
+        ctx_size: cfg.llm_ctx_size,
+    })
+}
+
+pub fn create_for_stage(cfg: &crate::config::Config, models_dir: &std::path::Path, stage: Stage) -> Result<(Box<dyn LlmEngine>, bool), String> {
+    let plan = resolve_stage(cfg, models_dir, stage)?;
+    let local = plan.is_local();
+    Ok((plan.into_engine(), local))
 }
 
 pub fn resolve_server_exe(cfg: &crate::config::Config) -> PathBuf {
@@ -151,7 +213,7 @@ pub fn create(cfg: &crate::config::Config, models_dir: &std::path::Path) -> Resu
     let model = if !cfg.llm_model_path.trim().is_empty() { PathBuf::from(&cfg.llm_model_path) } else { pick_gguf(models_dir).ok_or_else(|| "Не найден локальный файл LLM (GGUF). Укажите путь в настройках или скачайте модель.".to_string())? };
     let _ = exe;
     let exe = resolve_server_exe(cfg);
-    Ok(Box::new(LlamaServerEngine { exe, model, port: cfg.llm_server_port, gpu_layers: cfg.llm_gpu_layers, idle_seconds: cfg.llm_idle_seconds }))
+    Ok(Box::new(LlamaServerEngine { exe, model, port: cfg.llm_server_port, gpu_layers: cfg.llm_gpu_layers, idle_seconds: cfg.llm_idle_seconds, ctx_size: cfg.llm_ctx_size }))
 }
 
 pub fn resolve_llama_exe(engines_dir: &std::path::Path) -> PathBuf {
@@ -171,4 +233,58 @@ fn pick_gguf(dir: &std::path::Path) -> Option<PathBuf> {
         if p.extension().and_then(|s| s.to_str()) == Some("gguf") { return Some(p); }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_models(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("protofon-llm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("model.gguf"), b"x").unwrap();
+        dir
+    }
+
+    #[test]
+    fn refine_stage_follows_main_engine_and_explicit_cloud() {
+        let models = temp_models("refine");
+        let mut cfg = crate::config::Config::default();
+        cfg.llm_engine = "cloud".into();
+        cfg.llm_cloud_url = "http://localhost:1/v1".into();
+        assert!(matches!(resolve_stage(&cfg, &models, Stage::Refine).unwrap(), StageModel::Cloud { .. }));
+        cfg.refine_model = "cloud".into();
+        assert!(matches!(resolve_stage(&cfg, &models, Stage::Refine).unwrap(), StageModel::Cloud { .. }));
+        cfg.llm_engine = "local".into();
+        cfg.refine_model = "".into();
+        cfg.llm_model_path = models.join("model.gguf").display().to_string();
+        cfg.llm_ctx_size = 4096;
+        let plan = resolve_stage(&cfg, &models, Stage::Refine).unwrap();
+        assert!(matches!(plan, StageModel::Local { ctx_size, .. } if ctx_size == 4096));
+        let _ = std::fs::remove_dir_all(&models);
+    }
+
+    #[test]
+    fn pii_stage_rejects_cloud_and_falls_back_to_local_main() {
+        let models = temp_models("pii");
+        let mut cfg = crate::config::Config::default();
+        cfg.pii_model = "cloud".into();
+        assert!(resolve_stage(&cfg, &models, Stage::Pii).unwrap_err().contains("локальной"));
+        cfg.pii_model = "".into();
+        cfg.llm_engine = "cloud".into();
+        cfg.llm_cloud_url = "http://localhost:1/v1".into();
+        cfg.llm_model_path = models.join("model.gguf").display().to_string();
+        assert!(resolve_stage(&cfg, &models, Stage::Pii).unwrap().is_local());
+        let _ = std::fs::remove_dir_all(&models);
+    }
+
+    #[test]
+    fn missing_explicit_model_file_is_error() {
+        let models = temp_models("missing");
+        let mut cfg = crate::config::Config::default();
+        cfg.protocol_model = models.join("nope.gguf").display().to_string();
+        assert!(resolve_stage(&cfg, &models, Stage::Protocol).unwrap_err().contains("не найден"));
+        let _ = std::fs::remove_dir_all(&models);
+    }
 }

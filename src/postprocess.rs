@@ -24,7 +24,8 @@ pub fn prewarm_llm(session: &Arc<Session>) {
     let port = session.cfg.llm_server_port;
     let gpu_layers = session.cfg.llm_gpu_layers;
     let idle = session.cfg.llm_idle_seconds;
-    std::thread::spawn(move || { let _ = crate::llm_server::warm(&exe, &model, port, gpu_layers, idle); });
+    let ctx = session.cfg.llm_ctx_size;
+    std::thread::spawn(move || { let _ = crate::llm_server::warm(&exe, &model, port, gpu_layers, idle, ctx); });
 }
 
 pub fn warm_llm(session: &Arc<Session>) -> Result<crate::llm_server::LlmServerStatus, String> {
@@ -33,7 +34,7 @@ pub fn warm_llm(session: &Arc<Session>) -> Result<crate::llm_server::LlmServerSt
     }
     let exe = crate::llm::resolve_server_exe(&session.cfg);
     let model = crate::llm::llm_model_path(&session.cfg, &session.model_dir)?;
-    crate::llm_server::warm(&exe, &model, session.cfg.llm_server_port, session.cfg.llm_gpu_layers, session.cfg.llm_idle_seconds)
+    crate::llm_server::warm(&exe, &model, session.cfg.llm_server_port, session.cfg.llm_gpu_layers, session.cfg.llm_idle_seconds, session.cfg.llm_ctx_size)
 }
 
 /// Статус сервера LLM для интерфейса.

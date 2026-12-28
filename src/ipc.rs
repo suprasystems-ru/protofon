@@ -223,7 +223,7 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "prompt_delete" => { let id = str_arg(&args, "id"); match crate::prompts::delete(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("удалено"), Err(e) => err(&e) } }
         "postprocess" => postprocess(ctx, &args),
         "export" => export(ctx, &args),
-        "llm_warm" => { let s = ctx.session(); let model = crate::llm::llm_model_path(&s.cfg, &s.model_dir).unwrap_or_default(); let exe = crate::llm::resolve_server_exe(&s.cfg); match crate::llm_server::warm(&exe, &model, s.cfg.llm_server_port, s.cfg.llm_gpu_layers, s.cfg.llm_idle_seconds).and_then(|st| serde_json::to_value(st).map_err(|e| e.to_string())) { Ok(v) => json!({ "ok": true, "server": v }), Err(e) => err(&e) } },
+        "llm_warm" => { let s = ctx.session(); let model = crate::llm::llm_model_path(&s.cfg, &s.model_dir).unwrap_or_default(); let exe = crate::llm::resolve_server_exe(&s.cfg); match crate::llm_server::warm(&exe, &model, s.cfg.llm_server_port, s.cfg.llm_gpu_layers, s.cfg.llm_idle_seconds, s.cfg.llm_ctx_size).and_then(|st| serde_json::to_value(st).map_err(|e| e.to_string())) { Ok(v) => json!({ "ok": true, "server": v }), Err(e) => err(&e) } },
         "llm_cooldown" => { match crate::llm_server::stop() { Ok(_) => ok("Модель LLM выгружена из памяти"), Err(e) => err(&e) } },
         "llm_status" => { let s = ctx.session(); match serde_json::to_value(crate::postprocess::llm_server_status(&s)) { Ok(v) => json!({ "ok": true, "server": v }), Err(e) => err(&e.to_string()) } },
         "models_catalog" => json!({ "ok": true, "models": crate::models::catalog(), "local": crate::models::scan_models_dir(&ctx.model_dir.lock().unwrap()) }),

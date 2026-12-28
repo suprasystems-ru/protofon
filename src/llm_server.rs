@@ -25,6 +25,7 @@ struct ServerState {
     port: u16,
     model: PathBuf,
     gpu_layers: i32,
+    ctx_size: u32,
     last_error: String,
 }
 
@@ -105,7 +106,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
     let mut guard = SERVER.lock().unwrap();
     if let Some(st) = guard.as_mut() {
         let alive = st.child.as_mut().map(|c| c.try_wait().ok().flatten().is_none()).unwrap_or(false);
-        let same = st.port == port && st.model == model && st.gpu_layers == gpu_layers;
+        let same = st.port == port && st.model == model && st.gpu_layers == gpu_layers && st.ctx_size == ctx_size;
         if alive && same { return Ok(false); }
         // Параметры изменились или процесс умер — перезапуск.
         if let Some(mut c) = st.child.take() { let _ = c.kill(); }
@@ -115,7 +116,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
     if let Ok(props) = http_get(port, "/props", 1500) {
         let want = model.to_string_lossy().replace('\\', "\\\\");
         if props.contains(&want) || props.contains(&model.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()) {
-            *guard = Some(ServerState { child: None, port, model: model.to_path_buf(), gpu_layers, last_error: String::new() });
+            *guard = Some(ServerState { child: None, port, model: model.to_path_buf(), gpu_layers, ctx_size, last_error: String::new() });
             return Ok(false);
         }
         return Err(format!("Порт {port} занят другим сервером llama.cpp"));
@@ -137,7 +138,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let child = cmd.spawn().map_err(|e| format!("Не удалось запустить llama-server: {e}"))?;
     PROGRESS.store(10, Ordering::Relaxed);
-    *guard = Some(ServerState { child: Some(child), port, model: model.to_path_buf(), gpu_layers, last_error: String::new() });
+    *guard = Some(ServerState { child: Some(child), port, model: model.to_path_buf(), gpu_layers, ctx_size, last_error: String::new() });
     // Ждём готовности /health (до 90 с).
     let start = std::time::Instant::now();
     loop {
@@ -156,8 +157,8 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
 }
 
 /// Предпрогрев: запуск сервера и лёгкий запрос (max_tokens=1) для загрузки модели в память.
-pub fn warm(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32) -> Result<LlmServerStatus, String> {
-    ensure_running(exe, model, port, gpu_layers, idle_seconds, 8192)?;
+pub fn warm(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32, ctx_size: u32) -> Result<LlmServerStatus, String> {
+    ensure_running(exe, model, port, gpu_layers, idle_seconds, ctx_size)?;
     PROGRESS.store(95, Ordering::Relaxed);
     let body = serde_json::json!({
         "model": "local", "messages": [{"role": "user", "content": "ping"}],
@@ -221,8 +222,8 @@ pub fn cleanup_stale(exe: &Path) {
 }
 
 /// Генерация через llama-server (модель автоматически пробуждается запросом).
-pub fn chat(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32, system: &str, prompt: &str, max_tokens: u32) -> Result<String, String> {
-    ensure_running(exe, model, port, gpu_layers, idle_seconds, 8192)?;
+pub fn chat(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32, ctx_size: u32, system: &str, prompt: &str, max_tokens: u32) -> Result<String, String> {
+    ensure_running(exe, model, port, gpu_layers, idle_seconds, ctx_size)?;
     let body = serde_json::json!({
         "model": "local",
         "messages": [
