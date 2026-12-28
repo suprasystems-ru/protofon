@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::glossary::{CompiledGlossary, Glossary, NormalizedText, Replacement};
 use crate::speakers::{SpeakerBook, SpeakerSlot};
 use crate::stt::{SttRequest, SttEngine};
+use crate::live::{LiveCommitter, LiveConfig, Word};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +51,19 @@ pub struct LiveState {
     pub error: String,
     #[serde(default)]
     pub speakers: Vec<SpeakerSlot>,
+    #[serde(default)]
+    pub live: Option<LiveDraft>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LiveDraft {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub raw: String,
+    pub refined: String,
+    pub status: String,
+    pub speaker: String,
+    pub speaker_id: String,
 }
 
 pub struct Session {
@@ -73,6 +87,8 @@ pub struct Session {
     pub stt_loading: AtomicBool,
     pub stt_progress: std::sync::atomic::AtomicU8,
     pub stop_worker: Arc<AtomicBool>,
+    pub worker_running: AtomicBool,
+    pub live: Mutex<Option<LiveDraft>>,
     pub next_id: AtomicU64,
     pub busy: AtomicBool,
     pub last_error: Mutex<String>,
@@ -121,6 +137,8 @@ impl Session {
             stt_loading: AtomicBool::new(false),
             stt_progress: std::sync::atomic::AtomicU8::new(0),
             stop_worker: Arc::new(AtomicBool::new(true)),
+            worker_running: AtomicBool::new(false),
+            live: Mutex::new(None),
             next_id: AtomicU64::new(1),
             busy: AtomicBool::new(false),
             last_error: Mutex::new(String::new()),
@@ -189,6 +207,7 @@ impl Session {
             rms: self.sink.rms(),
             error: { let e = self.last_error.lock().unwrap().clone(); let ae = self.sink.error_text(); if !ae.is_empty() { ae } else { e } },
             speakers: book.slots,
+            live: self.live.lock().unwrap().clone(),
         }
     }
 }
@@ -435,6 +454,7 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     if *phase == Phase::PostProcessing { return Err("Дождитесь завершения обработки".into()); }
     if *phase == Phase::Paused { session.sink.ring.lock().unwrap().clear(); session.commit.lock().unwrap().samples_processed = 0; }
     else { session.set_working_text(None); }
+    *session.live.lock().unwrap() = None;
     // Загружаем только STT.
     let mut stt_guard = session.stt.lock().unwrap();
     if stt_guard.is_none() { *stt_guard = Some(crate::stt::create(&session.cfg, &session.model_dir)); }
@@ -448,6 +468,7 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     let _ = session.sink.start_record(&rec);
     *session.started_at.lock().unwrap() = Some(std::time::Instant::now());
     session.stop_worker.store(false, Ordering::Relaxed);
+    session.worker_running.store(true, Ordering::SeqCst);
     *session.last_error.lock().unwrap() = String::new();
     *session.sink.last_error.lock().unwrap() = String::new();
     *phase = Phase::Recording;
@@ -467,6 +488,13 @@ pub fn pause_recording(session: &Arc<Session>) {
         for t in h.threads { let _ = t.join(); }
     }
     session.stop_worker.store(true, Ordering::Relaxed);
+    if session.cfg.stt_engine == "gigaam" {
+        let t0 = std::time::Instant::now();
+        while session.worker_running.load(Ordering::SeqCst) && t0.elapsed() < std::time::Duration::from_secs(30) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        *session.live.lock().unwrap() = None;
+    }
     session.sink.ring.lock().unwrap().clear();
     session.commit.lock().unwrap().samples_processed = 0;
     *phase = Phase::Paused;
@@ -484,19 +512,26 @@ pub fn stop_recording(session: &Arc<Session>) {
         for t in h.threads { let _ = t.join(); }
     }
     session.stop_worker.store(true, Ordering::Relaxed);
-    // Дожидаемся завершения текущего чанка STT.
-    for _ in 0..100 { if !session.busy.load(Ordering::SeqCst) { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
-    // Финальный фрагмент: транскрибируем остаток, не попавший в chunk_ms.
-    let total = session.sink.ring.lock().unwrap().total();
-    let processed = session.commit.lock().unwrap().samples_processed;
-    if total > processed {
-        let snapshot = session.sink.ring.lock().unwrap().snapshot();
-        let rem = (total - processed) as usize;
-        let take = rem.min(snapshot.len());
-        if take > TARGET_RATE as usize * 3 / 2 {
-            let chunk = &snapshot[snapshot.len() - take..];
-            if is_speech(chunk, session.cfg.vad_threshold) {
-                process_chunk(session, chunk, processed, total, 0);
+    if session.cfg.stt_engine == "gigaam" {
+        let t0 = std::time::Instant::now();
+        while session.worker_running.load(Ordering::SeqCst) && t0.elapsed() < std::time::Duration::from_secs(30) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        *session.live.lock().unwrap() = None;
+    } else {
+        // Дожидаемся завершения текущего чанка STT и транскрибируем остаток.
+        for _ in 0..100 { if !session.busy.load(Ordering::SeqCst) { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+        let total = session.sink.ring.lock().unwrap().total();
+        let processed = session.commit.lock().unwrap().samples_processed;
+        if total > processed {
+            let snapshot = session.sink.ring.lock().unwrap().snapshot();
+            let rem = (total - processed) as usize;
+            let take = rem.min(snapshot.len());
+            if take > TARGET_RATE as usize * 3 / 2 {
+                let chunk = &snapshot[snapshot.len() - take..];
+                if is_speech(chunk, session.cfg.vad_threshold) {
+                    process_chunk(session, chunk, processed, total, 0);
+                }
             }
         }
     }
@@ -514,13 +549,20 @@ pub fn clear_session(session: &Arc<Session>) {
     if let Ok(mut x) = session.record_path.lock() { x.clear(); }
     session.segments.lock().unwrap().clear();
     session.draft_text.lock().unwrap().clear();
+    *session.live.lock().unwrap() = None;
     session.working_text.lock().unwrap().take();
     *session.commit.lock().unwrap() = CommitState::default();
     *session.paused_elapsed_ms.lock().unwrap() = 0;
 }
 
-/// Рабочий цикл: читает кольцо, режет на чанки chunk_ms/overlap_ms, отправляет в STT.
+/// Рабочий цикл: для GigaAM — потоковое распознавание, для остальных движков — прежние чанки.
 fn worker_loop(session: Arc<Session>) {
+    if session.cfg.stt_engine == "gigaam" { streaming_worker_loop(&session); }
+    else { legacy_worker_loop(&session); }
+    session.worker_running.store(false, Ordering::SeqCst);
+}
+
+fn legacy_worker_loop(session: &Arc<Session>) {
     let chunk_samples = (session.cfg.chunk_ms as usize / 1000) * TARGET_RATE as usize;
     let overlap_samples = (session.cfg.overlap_ms as usize / 1000) * TARGET_RATE as usize;
     let mut consumed = 0u64;
@@ -531,7 +573,6 @@ fn worker_loop(session: Arc<Session>) {
         if available < chunk_samples { continue; }
         let snapshot = session.sink.ring.lock().unwrap().snapshot();
         let ring_len = snapshot.len();
-        // Берём последние chunk_samples из доступных.
         let take = chunk_samples.min(ring_len);
         let chunk = &snapshot[ring_len - take..];
         if !is_speech(chunk, session.cfg.vad_threshold) {
@@ -539,10 +580,160 @@ fn worker_loop(session: Arc<Session>) {
             consumed = total;
             continue;
         }
-        process_chunk(&session, chunk, consumed, total, overlap_samples);
+        process_chunk(session, chunk, consumed, total, overlap_samples);
         session.commit.lock().unwrap().samples_processed = total;
         consumed = total;
     }
+}
+
+fn rms_f32(samples: &[f32]) -> f32 {
+    if samples.is_empty() { return 0.0; }
+    let sum: f64 = samples.iter().map(|&s| (s as f64) * (s as f64)).sum();
+    (sum / samples.len() as f64).sqrt() as f32
+}
+
+fn join_live_text(phrase_words: &[Word], pending: &[Word]) -> String {
+    let mut s = String::new();
+    for w in phrase_words.iter().chain(pending.iter()) {
+        if w.text.is_empty() { continue; }
+        if !s.is_empty() { s.push(' '); }
+        s.push_str(&w.text);
+    }
+    s
+}
+
+fn publish_live(session: &Arc<Session>, start_ms: u64, end_ms: u64, raw: &str) {
+    let normalized = session.normalize_text(raw);
+    let speaker_id = default_speaker_id();
+    let speaker = session.speaker_display(&speaker_id);
+    *session.live.lock().unwrap() = Some(LiveDraft { start_ms, end_ms, raw: raw.to_string(), refined: normalized.text, status: "draft".into(), speaker, speaker_id });
+}
+
+fn finalize_live_phrase(session: &Arc<Session>, phrase_words: &mut Vec<Word>, stream_end_s: f64) {
+    let raw = join_live_text(phrase_words, &[]);
+    if !raw.trim().is_empty() {
+        let normalized = session.normalize_text(&raw);
+        let id = session.next_id.fetch_add(1, Ordering::Relaxed);
+        let speaker_id = default_speaker_id();
+        let speaker = session.speaker_display(&speaker_id);
+        let start_ms = phrase_words.first().map(|w| (w.start.max(0.0) * 1000.0) as u64).unwrap_or(0);
+        let end_ms = phrase_words.last().map(|w| (w.end.max(0.0) * 1000.0) as u64).unwrap_or((stream_end_s * 1000.0) as u64);
+        session.segments.lock().unwrap().push(Segment { id, start_ms, end_ms, raw, refined: normalized.text, replacements: normalized.replacements, status: "final".into(), speaker, speaker_id });
+    }
+    phrase_words.clear();
+    *session.live.lock().unwrap() = None;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_and_accept(
+    session: &Arc<Session>,
+    pcm: &[f32],
+    buf_start_sample: u64,
+    stream_end_s: f64,
+    sr: f64,
+    force: bool,
+    committer: &mut LiveCommitter,
+    phrase_words: &mut Vec<Word>,
+) -> Result<(), String> {
+    let window_start = committer.window_start(stream_end_s);
+    let want_sample = (window_start * sr).round() as u64;
+    let start_idx = (want_sample.saturating_sub(buf_start_sample) as usize).min(pcm.len());
+    let raw = &pcm[start_idx..];
+    if raw.len() < (0.2 * sr) as usize { return Ok(()); }
+    let duration = raw.len() as f64 / sr;
+    let actual_start_s = (buf_start_sample + start_idx as u64) as f64 / sr;
+    let res = {
+        let guard = session.stt.lock().unwrap();
+        match guard.as_ref() {
+            Some(e) => e.transcribe_pcm(raw, "ru"),
+            None => return Err("STT не загружен".into()),
+        }
+    }?;
+    let mut words = crate::live::words_from_tokens(&res.tokens, &res.timestamps, duration);
+    if words.is_empty() && !res.text.trim().is_empty() {
+        words.push(Word { start: 0.0, end: duration, text: res.text.trim().to_string() });
+    }
+    let committed = committer.accept(stream_end_s, actual_start_s, &words, force);
+    phrase_words.extend(committed);
+    Ok(())
+}
+
+fn streaming_worker_loop(session: &Arc<Session>) {
+    let sr = TARGET_RATE as f64;
+    let step_ms = { let guard = session.stt.lock().unwrap(); guard.as_ref().map(|e| e.live_step_ms()).unwrap_or(900) };
+    let live_cfg = LiveConfig { step_ms, ..LiveConfig::default() };
+    let mut committer = LiveCommitter::from_config(&live_cfg);
+    let mut pcm: Vec<f32> = Vec::new();
+    let mut buf_start_sample: u64 = 0;
+    let mut consumed: u64 = 0;
+    let mut stream_end_s: f64 = 0.0;
+    let mut phrase_words: Vec<Word> = Vec::new();
+    let mut phrase_active = false;
+    let mut phrase_start_s: f64 = 0.0;
+    let mut last_voice_s: f64 = 0.0;
+    let energy_threshold = session.cfg.vad_threshold.max(0.008);
+    let win = (0.2 * sr) as usize;
+
+    loop {
+        let stopping = session.stop_worker.load(Ordering::Relaxed);
+        let total = session.sink.ring.lock().unwrap().total();
+        if total > consumed {
+            let snap = session.sink.ring.lock().unwrap().snapshot();
+            let avail = ((total - consumed) as usize).min(snap.len());
+            if avail > 0 { pcm.extend_from_slice(&snap[snap.len() - avail..]); }
+            consumed = total;
+            stream_end_s = total as f64 / sr;
+            let keep_from = ((total as f64) - 30.0 * sr).max(0.0) as u64;
+            if keep_from > buf_start_sample {
+                let drop_n = ((keep_from - buf_start_sample) as usize).min(pcm.len());
+                pcm.drain(0..drop_n);
+                buf_start_sample += drop_n as u64;
+            }
+        }
+        let tail = &pcm[pcm.len().saturating_sub(win)..];
+        let speech = rms_f32(tail) > energy_threshold;
+        if speech {
+            last_voice_s = stream_end_s;
+            if !phrase_active && !pcm.is_empty() {
+                phrase_active = true;
+                phrase_words.clear();
+                phrase_start_s = (stream_end_s - tail.len() as f64 / sr).max(0.0);
+                publish_live(session, (phrase_start_s * 1000.0) as u64, (stream_end_s * 1000.0) as u64, "");
+            }
+        }
+        let phrase_dur_ms = ((stream_end_s - phrase_start_s).max(0.0) * 1000.0) as u64;
+        let silence = phrase_active && !speech && ((stream_end_s - last_voice_s) * 1000.0 >= live_cfg.silence_ms as f64);
+        let should_decode = phrase_active && !silence && phrase_dur_ms >= 250 && committer.should_decode(stream_end_s) && (speech || (stream_end_s - last_voice_s) <= 0.35);
+        if should_decode {
+            session.busy.store(true, Ordering::SeqCst);
+            let res = decode_and_accept(session, &pcm, buf_start_sample, stream_end_s, sr, false, &mut committer, &mut phrase_words);
+            session.busy.store(false, Ordering::SeqCst);
+            if let Err(e) = res { session.set_error(e); }
+            else {
+                let raw = join_live_text(&phrase_words, committer.pending());
+                publish_live(session, (phrase_start_s * 1000.0) as u64, (stream_end_s * 1000.0) as u64, &raw);
+            }
+        }
+        let too_long = phrase_active && ((stream_end_s - phrase_start_s) >= live_cfg.force_s);
+        if phrase_active && (silence || too_long || stopping) {
+            session.busy.store(true, Ordering::SeqCst);
+            let res = decode_and_accept(session, &pcm, buf_start_sample, stream_end_s, sr, true, &mut committer, &mut phrase_words);
+            session.busy.store(false, Ordering::SeqCst);
+            if let Err(e) = res { session.set_error(e); }
+            phrase_words.extend(committer.flush());
+            finalize_live_phrase(session, &mut phrase_words, stream_end_s);
+            committer.committed_until = stream_end_s;
+            phrase_active = false;
+            phrase_start_s = stream_end_s;
+            if stopping { break; }
+        }
+        if !phrase_active && !speech {
+            committer.committed_until = stream_end_s;
+        }
+        if stopping && !phrase_active { break; }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    *session.live.lock().unwrap() = None;
 }
 
 fn process_chunk(session: &Arc<Session>, chunk: &[f32], start_sample: u64, end_sample: u64, _overlap: usize) {
@@ -735,6 +926,58 @@ mod tests {
         save_archive_processed(&root, "a.txt", "refined", "one").unwrap();
         save_archive_processed(&root, "a.txt", "refined", "two").unwrap();
         assert_eq!(read_archive_processed(&root, "a.txt", "refined").as_deref(), Some("two"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_gigaam_live_draft_fills_and_finalizes() {
+        let model = std::path::PathBuf::from("D:\\AI\\Локальные модели\\gigaam-v4");
+        let audio = std::path::PathBuf::from("D:\\AI\\PROTOFON\\tmp\\rec_0012.wav");
+        if !model.exists() || !audio.exists() { eprintln!("skip: missing model/audio"); return; }
+        let mut cfg = Config::default();
+        cfg.engines_dir = "D:\\AI\\PROTOFON\\engines".into();
+        cfg.stt_engine = "gigaam".into();
+        cfg.stt_model_path = model.display().to_string();
+        cfg.stt_inference_mode = "gpu".into();
+        cfg.ring_ms = 60000;
+        let root = std::env::temp_dir().join(format!("protofon-live-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        crate::stt::preload(&cfg, &model).expect("preload cuda STT");
+        let s = Session::new(cfg, Glossary::default(), root.clone(), model);
+        s.stt_loaded.store(true, Ordering::SeqCst);
+        s.stop_worker.store(false, Ordering::SeqCst);
+        s.worker_running.store(true, Ordering::SeqCst);
+        let s2 = s.clone();
+        std::thread::spawn(move || worker_loop(s2));
+        let samples = crate::stt::read_wav_samples(&audio).expect("wav");
+        let take = samples.len().min(16000 * 4);
+        for chunk in samples[..take].chunks(1600) {
+            s.sink.push(chunk);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        // Даём воркеру несколько декодов, затем добавляем тишину для финализации.
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let live_text = s.state().live.map(|l| l.raw.clone());
+        eprintln!("LIVE: {:?}", live_text);
+        let silence = vec![0.0f32; 1600];
+        for _ in 0..12 {
+            s.sink.push(&silence);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        s.stop_worker.store(true, Ordering::SeqCst);
+        let t0 = std::time::Instant::now();
+        while s.worker_running.load(Ordering::SeqCst) && t0.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let segs = s.segments.lock().unwrap().clone();
+        eprintln!("SEGS: {:?}", segs.iter().map(|x| x.raw.clone()).collect::<Vec<_>>());
+        assert!(s.state().live.is_none(), "live draft must be cleared after stop");
+        assert!(!segs.is_empty(), "expected finalized streaming segment; error={:?}", s.state().error);
+        let all = segs.iter().map(|x| x.raw.as_str()).collect::<Vec<_>>().join(" ").to_lowercase();
+        assert!(all.contains("успел") || all.contains("параграф"), "unexpected transcript: {all}");
+        crate::stt::stop_server();
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -4,7 +4,7 @@
 Платформа: Windows 10/11 x86_64  
 Каталог: D:/AI/PROTOFON  
 Логотип: D:/AI/PROTOFON/docs--PROTOFON/Protofon logo orange.png  
-Бинарник: protofon.exe; SHA-256 3301EEF0DC52220F584EAA5DD0BAD5F02E4EE3891747B2A621B241E31C2528B0
+Бинарник: protofon.exe; SHA-256 982FE6E94804B7C160495F516DE2CE315A462142D8583E5CBF074C6909B99E14
 
 ## 1. Назначение и статус
 
@@ -51,11 +51,12 @@ PROTOFON — локальный десктоп-инструмент для по�
 | config.rs | Config <-> config.toml; режимы STT/LLM, диаризация, лимиты |
 | audio.rs | WASAPI mic/loopback/both, RingBuffer, AudioSink, Resampler, WAV-recorder |
 | stt.rs | trait SttEngine; SherpaEngine (GigaAM/Whisper/Parakeet/Vosk), CloudSttEngine; CPU/CUDA-провайдер |
+| live.rs | Потоковый live-STT: words_from_tokens (tokens+timestamps), LiveCommitter (rolling window/commit), LiveConfig |
 | llm.rs | trait LlmEngine; Stage/StageModel, resolve_stage/create_for_stage (refine/protocol/pii; PII только local), LlamaServerEngine с ctx_size, OpenAiCompatEngine (curl stdin) |
 | llm_server.rs | Управление llama-server.exe: health, прогрев, чат, сон, progress 0..100 |
 | chunking.rs | Нарезка текста на чанки с контекстным перекрытием (CHARS_PER_TOKEN=2.0; max_chars от llm_ctx_size и llm_chunk_ratio) |
 | pii.rs | Словарь замен ПДн (pii_dictionary.json), нормализация/нумерация маркеров [ФИО_1]/[ФАМИЛИЯ_1]/[EMAIL_1]/[ТЕЛЕФОН_1], предупреждения об остатках email/телефона |
-| engine.rs | Session, Phase, CommitState, Segment, worker, live-запись |
+| engine.rs | Session, Phase, CommitState, Segment, worker, live-запись, streaming_worker_loop для GigaAM |
 | glossary.rs | glossary.json v2, CRUD, импорт/экспорт, компиляция |
 | phonetic.rs | Токенизация, числа, транслитерация, fuzzy, replacements, rollback |
 | speakers.rs | SpeakerBook, слоты SPEAKER_XX, сайдкары архивов, применение имён |
@@ -81,15 +82,17 @@ AppRoot::from_exe → ensure_layout → sanitizer::sanitize → загрузка
 
 ### 3.3. Context & Commit Engine
 CommitState { samples_processed, tail, chunk_index, last_flush_ms, pending_audio, overlap }.
-- Worker читает кольцо, накапливает chunk_ms, при речи вызывает process_chunk (tmp/chunk.wav -> STT).
+- Для GigaAM worker работает потоково: PCM в памяти (без WAV), окно ≤12 с, декод каждые ~0.45 с на CUDA / ~0.9 с на CPU, энергогейт, tokens+timestamps → слова, LiveCommitter (lag 0.9 с, force 20 с), пауза 0.7 с финализирует фразу.
+- Остальные движки и облачный STT: worker читает кольцо, накапливает chunk_ms, при речи вызывает process_chunk (tmp/chunk.wav -> STT).
 - Draft — гипотеза текущего чанка; committed — Segment со статусом final.
 - take_tail(text, tail_chars) ограничивает текстовый хвост по границе слова и передаётся в SttRequest.tail.
 - Segment: id, start_ms, end_ms, raw, refined, replacements, status, speaker_id, speaker.
 
 ### 3.4. STT
-trait SttEngine { name, supports_hotwords, supports_dual_head, transcribe, unload }.
-- SherpaEngine: постоянный sherpa-onnx-offline-websocket-server.exe; --tokens, --encoder/--decoder/--joiner или --model, --language=ru, --num-threads (до 16), --provider=cpu|cuda.
-- CUDA выбирается только если рядом с сервером есть onnxruntime_providers_cuda.dll или TensorRT-DLL; иначе CPU-fallback. Текущий поставленный runtime CPU-only.
+trait SttEngine { name, supports_hotwords, supports_dual_head, transcribe, transcribe_pcm, live_step_ms, unload }.
+- SherpaEngine: постоянный sherpa-onnx-offline-websocket-server.exe; --tokens, --encoder/--decoder/--joiner или --model, --language=ru, --num-threads (до 16), --provider=cpu|cuda; на CUDA — fp32 encoder + greedy_search, на CPU — int8 + modified_beam_search.
+- В engines/sherpa развёрнута официальная CUDA 12 сборка sherpa-onnx v2.0.4 + onnxruntime_providers_cuda.dll + cublas64_12/cublasLt64_12/cudart64_12/cudnn*64_9; provider=cuda выбирается при наличии этих DLL.
+- ws_transcribe_parsed: протокол [rate i32][samples.len()*4 i32][f32 samples] кадрами по 10240 байт; ответ JSON содержит text/tokens/timestamps; transcribe_pcm работает без WAV-файла.
 - CloudSttEngine: curl -F file=@wav -F model=... <url>, ожидает JSON {"text": ...}.
 - GigaAM supports_dual_head() == true; parse_sherpa_text берёт последнюю содержательную строку stdout.
 - STT progress: 10% валидация, 40% preload, 80% create, 100% готово; отображается в кнопке «Загрузка STT… N%».
@@ -125,7 +128,7 @@ trait LlmEngine { name, generate, unload }.
 - Локально: LlamaServerEngine -> llama-server.exe --model <gguf> --host 127.0.0.1 --port <llm_server_port> --ctx-size <llm_ctx_size> --parallel 1 --gpu-layers <llm_gpu_layers> --no-warmup --jinja --reasoning off [--sleep-idle-seconds N]; чат POST /v1/chat/completions.
 - llm_server status: stopped | loading | ready | sleeping | error | cloud; progress 0..100; /health и /props.
 - Облачно: OpenAiCompatEngine -> curl.exe -sS --max-time 300 -X POST ... --data-binary @- <base_url>/chat/completions; тело через stdin, ответ choices[0].message.content; ошибки API возвращаются текстом.
-- llm_engine=cloud: кнопка «Загрузить LLM» скрыта, локальная модель не требуется, llm_load возвращает ok; при local кнопка и требование загрузки возвращаются.
+- Кнопка «Загрузить LLM» всегда доступна: llm::local_stage_model выбирает локальную модель первого локального этапа (Refine → Protocol → PII); llm_load/llm_warm/prewarm/status работают через него, warm_llm останавливает STT-сервер для освобождения VRAM, run_stage останавливает STT-сервер перед локальным этапом. Если все этапы облачные — llm_load возвращает ok «Облачная LLM не требует загрузки».
 - postprocess::run_stage/run_engine: атомарный захват Phase::PostProcessing (параллельные этапы и запуск записи в этот момент отклоняются), unload STT, выбор шаблона, подстановка {{transcript}}/{{glossary}}/{{date}}, стадийный вызов LLM (чанки для локального refine/PII, один вызов для cloud refine/protocol), очистка markdown-заборов, нормализация маркеров/словарь ПДн, сохранение refined/protocol атомарной записью (tmp+rename); после ответа Phase::Idle.
 - Готовые шаблоны: refine («Литературная обработка текста»), protocol («Протокол встречи») и pii («Очистка персональных данных»); можно создавать свои .md, встроенные редактируются/сбрасываются, но не удаляются.
 - Модели этапов: config.refine_model / protocol_model / pii_model; "" = как основная LLM (для PII — локальная основная), "cloud" = облачная (только refine/protocol; для PII запрещена), иначе путь к локальному GGUF. При смене модели локальный llama-server перезапускается (ensure_running сравнивает model и ctx_size).
@@ -175,7 +178,7 @@ trait LlmEngine { name, generate, unload }.
 | llm_cloud_url/key/model | пусто | OpenAI-compatible |
 | llm_gpu_layers | 0 | -ngl |
 | engines_dir | <APP_ROOT>/engines | sherpa, llama, ffmpeg |
-| chunk_ms | 4000 (типовой конфиг 8000) | Чанк STT |
+| chunk_ms | 4000 (типовой конфиг 8000) | Чанк STT для не-GigaAM/cloud; GigaAM live идёт потоково |
 | overlap_ms | 400 | Перекрытие |
 | vad_threshold | 0.001 | RMS-порог речи |
 | tail_chars | 400 | Текстовый хвост |
@@ -227,7 +230,7 @@ trait LlmEngine { name, generate, unload }.
 | pick_folder / pick_file / pick_save_file | — / title, default_name, extension | диалоги |
 | window_closed | — | завершение приложения |
 
-Состояние LiveState: stt_loaded, stt_loading, stt_progress, phase, segments[], draft, buffer_ms, buffer_capacity_ms, ram_mb, vram_mb, inference_mode, stt_engine, elapsed_ms, rms, error, speakers[]; state дополнительно содержит llm_server {state,port,model,detail,progress}.
+Состояние LiveState: stt_loaded, stt_loading, stt_progress, phase, segments[], draft, live{"start_ms","end_ms","raw","refined","status","speaker","speaker_id"}|null, buffer_ms, buffer_capacity_ms, ram_mb, vram_mb, inference_mode, stt_engine, elapsed_ms, rms, error, speakers[]; state дополнительно содержит llm_server {state,port,model,detail,progress}. UI рисует live как пустую строку-заготовку и обновляет её на месте; во время записи state опрашивается каждые 250 мс.
 
 Глоссарий API:
 - glossary_list -> {terms, settings}
@@ -281,7 +284,7 @@ prompts/<id>.md; переменные {{transcript}}, {{glossary}}, {{date}}. В
 
 - 60-секундный файл ru_book_mix_rec_0055.flac: batch с диаризацией ~23 с; STT ~10–13 с, диаризация ~4–9 с (int8 + window 0.15 + 4 потока на i3-9100F).
 - Без диаризации STT заметно быстрее; отключается настройкой speaker_diarization.
-- STT GPU требует CUDA-сборки sherpa-onnx и onnxruntime_providers_cuda.dll; текущий sherpa-runtime CPU-only, поэтому выбор «Видеокарта» для STT не ускоряет STT. Код проверяет DLL и делает CPU-fallback; UI показывает подсказку.
+- STT GPU: развёрнута CUDA 12 сборка sherpa-onnx v2.0.4; на GTX 1660 SUPER GigaAM v4 декодирует 4 с за ~0.5 с, 12 с за ~0.4 с (websocket ~0.2–0.3 с), загрузка recognizer ~17–20 с; CPU-fallback — int8 encoder, шаг ~0.9 с.
 - Локальная LLM использует GPU-слои (--gpu-layers); облачная LLM GPU не требует.
 - RAM/VRAM отображаются в статусе; VRAM через nvidia-smi (кэш 2 с), RAM — K32GetProcessMemoryInfo.
 
@@ -305,7 +308,7 @@ prompts/<id>.md; переменные {{transcript}}, {{glossary}}, {{date}}. В
 
 ## 9. Тестирование и UAT
 
-- cargo test: 65 passed, 0 failed, 3 ignored (ignored — реальные STT/запись/live).
+- cargo test: 80 passed, 0 failed, 5 ignored (ignored — реальные STT/GPU PCM/запись/live-стриминг).
 - v2: phonetic_perf_under_2ms (~1.14 мс), API smoke 4 замены, UI песочница/откат; живой микрофон «один эс → 1С».
 - v3: ручные имена, сайдкары; диаризация DER spike 13.7% rec_0055, 16.9% rec_0460, 5.0% rec_0012; runtime batch 60 с — 2 спикера, 7/9 реплик.
 - v4: batch glossary_phrase + SRT; UI очередь; очередь/progress.
@@ -320,7 +323,7 @@ prompts/<id>.md; переменные {{transcript}}, {{glossary}}, {{date}}. В
 - RDP: ProcessLoopback, StereoSplitRdp, VirtualCableRouting, анти-эхо — не реализованы.
 - SourceSplit (раздельные Mic/Loopback), AcousticHeuristic, OfflineRefinement, voices.bin, merge/filter/статистика спикеров — следующие этапы.
 - Loopback на тестовом стенде давал rms=0; микрофонный путь проверен.
-- Обеспечение GPU STT требует CUDA-сборки sherpa-onnx; в поставке CPU.
+- GPU STT требует наличия CUDA/cuDNN DLL в engines/sherpa и CUDA-сборки sherpa-onnx (развёрнута в рабочем каталоге; в инсталлятор runtime-файлы не входят).
 
 ## 11. Лицензии и внешние зависимости
 

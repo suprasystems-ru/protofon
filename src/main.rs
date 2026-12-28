@@ -11,6 +11,7 @@ mod engine;
 mod export;
 mod glossary;
 mod ipc;
+mod live;
 mod llm;
 mod llm_server;
 mod logging;

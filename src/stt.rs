@@ -21,6 +21,8 @@ pub struct SttRequest {
 pub struct SttResult {
     pub text: String,
     pub engine: String,
+    pub tokens: Vec<String>,
+    pub timestamps: Vec<f32>,
 }
 
 pub trait SttEngine: Send + Sync {
@@ -28,6 +30,10 @@ pub trait SttEngine: Send + Sync {
     fn supports_hotwords(&self) -> bool { false }
     fn supports_dual_head(&self) -> bool { false }
     fn transcribe(&self, req: &SttRequest) -> Result<SttResult, String>;
+    fn transcribe_pcm(&self, _samples: &[f32], _language: &str) -> Result<SttResult, String> {
+        Err(format!("Потоковый STT не поддерживается движком {}", self.name()))
+    }
+    fn live_step_ms(&self) -> u64 { 900 }
     fn unload(&mut self) {}
 }
 
@@ -91,9 +97,13 @@ impl SherpaEngine {
         }
         let tokens_src = if self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt").exists() { self.model_dir.join("gigaam-v4-rnnt").join("tokens.txt") } else { self.model_dir.join("tokens.txt") };
         let mut args: Vec<String> = vec![format!("--tokens={}", stage_file("tokens.txt", &tokens_src)?)];
-        let enc = ["encoder.onnx", "encoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
-        let dec = ["decoder.onnx", "decoder.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
-        let joi = ["joiner.onnx", "joiner.int8.onnx"].iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let prefer_int8 = self.provider != "cuda";
+        let enc_order: [&str; 2] = if prefer_int8 { ["encoder.int8.onnx", "encoder.onnx"] } else { ["encoder.onnx", "encoder.int8.onnx"] };
+        let dec_order: [&str; 2] = if prefer_int8 { ["decoder.int8.onnx", "decoder.onnx"] } else { ["decoder.onnx", "decoder.int8.onnx"] };
+        let joi_order: [&str; 2] = if prefer_int8 { ["joiner.int8.onnx", "joiner.onnx"] } else { ["joiner.onnx", "joiner.int8.onnx"] };
+        let enc = enc_order.iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let dec = dec_order.iter().map(|n| dir.join(n)).find(|p| p.exists());
+        let joi = joi_order.iter().map(|n| dir.join(n)).find(|p| p.exists());
         if let (Some(enc), Some(dec), Some(joi)) = (enc, dec, joi) {
             let en = enc.file_name().and_then(|s| s.to_str()).unwrap_or("encoder.onnx").to_string();
             let dn = dec.file_name().and_then(|s| s.to_str()).unwrap_or("decoder.onnx").to_string();
@@ -101,7 +111,7 @@ impl SherpaEngine {
             args.push(format!("--encoder={}", stage_file(&en, &enc)?));
             args.push(format!("--decoder={}", stage_file(&dn, &dec)?));
             args.push(format!("--joiner={}", stage_file(&jn, &joi)?));
-            args.push("--decoding-method=modified_beam_search".to_string());
+            args.push(format!("--decoding-method={}", if self.provider == "cuda" { "greedy_search" } else { "modified_beam_search" }));
         } else if dir.join("model.onnx").exists() {
             args.push(format!("--model={}", stage_file("model.onnx", &dir.join("model.onnx"))?));
         } else if dir.join("model.int8.onnx").exists() {
@@ -197,7 +207,9 @@ fn default_threads() -> u32 {
 fn provider_for(mode: &str, exe_dir: &Path) -> String {
     if mode == "gpu" || mode == "hybrid" {
         let has_cuda = exe_dir.join("onnxruntime_providers_cuda.dll").is_file()
-            || exe_dir.join("onnxruntime_providers_tensorrt.dll").is_file();
+            && (exe_dir.join("cublas64_12.dll").is_file() || exe_dir.join("cublas64_13.dll").is_file())
+            && (exe_dir.join("cudart64_12.dll").is_file() || exe_dir.join("cudart64_13.dll").is_file())
+            && (exe_dir.join("cudnn64_9.dll").is_file() || exe_dir.join("cudnn64_10.dll").is_file());
         if has_cuda { return "cuda".into(); }
     }
     "cpu".into()
@@ -303,7 +315,7 @@ fn read_message(s: &mut TcpStream) -> Result<String, String> {
     }
 }
 
-fn ws_transcribe(port: u16, samples: &[f32]) -> Result<String, String> {
+fn ws_transcribe_parsed(port: u16, samples: &[f32]) -> Result<(String, Vec<String>, Vec<f32>), String> {
     let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().map_err(|e: std::net::AddrParseError| e.to_string())?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)).map_err(|e| format!("STT соединение: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(180)));
@@ -327,7 +339,14 @@ fn ws_transcribe(port: u16, samples: &[f32]) -> Result<String, String> {
     let msg = read_message(&mut stream)?;
     let v: serde_json::Value = serde_json::from_str(&msg).unwrap_or(serde_json::Value::Null);
     let text = v.get("text").and_then(|x| x.as_str()).map(|s| s.to_string()).unwrap_or_else(|| parse_sherpa_text(&msg));
-    Ok(text)
+    let tokens: Vec<String> = v.get("tokens").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|t| t.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+    let timestamps: Vec<f32> = v.get("timestamps").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|t| t.as_f64().map(|f| f as f32)).collect()).unwrap_or_default();
+    Ok((text, tokens, timestamps))
+}
+
+#[allow(dead_code)]
+fn ws_transcribe(port: u16, samples: &[f32]) -> Result<String, String> {
+    ws_transcribe_parsed(port, samples).map(|(t, _, _)| t)
 }
 
 impl SttEngine for SherpaEngine {
@@ -337,8 +356,16 @@ impl SttEngine for SherpaEngine {
     fn transcribe(&self, req: &SttRequest) -> Result<SttResult, String> {
         let port = self.ensure_server()?;
         let samples = read_wav_samples(&req.audio_path)?;
-        let text = ws_transcribe(port, &samples)?;
-        Ok(SttResult { text: text.trim().to_string(), engine: self.engine.clone() })
+        let (text, tokens, timestamps) = ws_transcribe_parsed(port, &samples)?;
+        Ok(SttResult { text: text.trim().to_string(), engine: self.engine.clone(), tokens, timestamps })
+    }
+    fn transcribe_pcm(&self, samples: &[f32], _language: &str) -> Result<SttResult, String> {
+        let port = self.ensure_server()?;
+        let (text, tokens, timestamps) = ws_transcribe_parsed(port, samples)?;
+        Ok(SttResult { text: text.trim().to_string(), engine: self.engine.clone(), tokens, timestamps })
+    }
+    fn live_step_ms(&self) -> u64 {
+        if self.provider == "cuda" { 450 } else { 900 }
     }
     fn unload(&mut self) { stop_server(); }
 }
@@ -389,7 +416,7 @@ impl SttEngine for CloudSttEngine {
         let body = String::from_utf8_lossy(&out.stdout).to_string();
         let _ = audio;
         let text = serde_json::from_str::<serde_json::Value>(&body).ok().and_then(|v| v.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())).unwrap_or(body);
-        Ok(SttResult { text: text.trim().to_string(), engine: "cloud".into() })
+        Ok(SttResult { text: text.trim().to_string(), engine: "cloud".into(), tokens: Vec::new(), timestamps: Vec::new() })
     }
 }
 
@@ -414,6 +441,27 @@ impl SttEngine for MissingEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore]
+    fn stt_real_gigaam_cuda_pcm_returns_tokens() {
+        let model = std::path::PathBuf::from("D:\\AI\\Локальные модели\\gigaam-v4");
+        let audio = std::path::PathBuf::from("D:\\AI\\PROTOFON\\tmp\\rec_0012.wav");
+        if !model.exists() || !audio.exists() { eprintln!("skip: missing model/audio"); return; }
+        let mut cfg = crate::config::Config::default();
+        cfg.engines_dir = "D:\\AI\\PROTOFON\\engines".into();
+        cfg.stt_engine = "gigaam".into();
+        cfg.stt_model_path = model.display().to_string();
+        cfg.stt_inference_mode = "gpu".into();
+        let eng = SherpaEngine::from_config(&cfg, std::path::Path::new("D:\\AI\\Локальные модели")).expect("engine");
+        assert_eq!(eng.provider, "cuda", "CUDA provider must be selected with deployed DLLs");
+        let samples = read_wav_samples(&audio).expect("wav");
+        let take = samples.len().min(16000 * 4);
+        let res = eng.transcribe_pcm(&samples[..take], "ru").expect("pcm transcribe");
+        eprintln!("CUDA PCM text: {} | tokens: {}", res.text, res.tokens.len());
+        assert!(!res.text.trim().is_empty());
+        assert!(!res.tokens.is_empty() && res.tokens.len() == res.timestamps.len());
+        stop_server();
+    }
     #[test]
     #[ignore]
     fn stt_real_gigaam_speech() {

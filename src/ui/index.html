@@ -137,7 +137,10 @@
   .term-row input[type=text]{min-width:150px;}
   .help{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border:1px solid var(--border-strong);border-radius:50%;font-family:var(--font-mono);font-size:9px;color:var(--text-muted);cursor:help;}
   .help:hover{border-color:var(--accent-amber);color:var(--accent-amber);}
-  #llmModeBox input:disabled, #llmInferenceToggle button:disabled, #sttInferenceToggle button:disabled{opacity:.35;cursor:not-allowed;}
+#llmModeBox input:disabled, #llmInferenceToggle button:disabled, #sttInferenceToggle button:disabled{opacity:.35;cursor:not-allowed;}
+.seg.live .txt{min-height:16px;}
+.seg.live .live-cursor{display:inline-block;width:2px;height:14px;background:#59c3ff;opacity:.55;vertical-align:middle;animation:liveBlink 1s steps(2,start) infinite;}
+@keyframes liveBlink{to{visibility:hidden}}
 </style>
 </head>
 <body>
@@ -215,7 +218,7 @@
             <button data-view="llm" disabled>LLM-текст</button>
             <button data-view="protocol" disabled>Протокол встречи</button>
           </div>
-          <button class="ghost small" id="btnRefine" disabled><svg class="icon"><use href="#i-spark"></use></svg> Обработать текст LLM</button>
+          <button class="ghost small" id="btnRefine" disabled><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button>
           <button class="ghost small" id="btnProtocol" disabled><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button>
           <button class="ghost small" id="btnPii" disabled><svg class="icon"><use href="#i-spark"></use></svg> Очистить ПДн</button>
           <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту"><svg class="icon"><use href="#i-refresh"></use></svg> Глоссарий</button>
@@ -243,7 +246,7 @@
             <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры архива:</b><div class="row" id="speakerSlotsArchive" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerArchive" title="Добавить слот спикера"><svg class="icon"><use href="#i-plus"></use></svg> слот</button></div>
             <div class="hint">Имена хранятся в сайдкаре архива и не влияют на другие транскрибации.</div>
           </div>
-          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchivePii"><svg class="icon"><use href="#i-spark"></use></svg> Очистить ПДн</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
+          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchivePii"><svg class="icon"><use href="#i-spark"></use></svg> Очистить ПДн</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
       </div>
@@ -549,8 +552,8 @@
   function updateHeaderButtons(st){
     if(!st) return;
     const sttBtn=$("#btnLoadStt"); if(sttBtn){ sttBtn.disabled=!!st.stt_loading; sttBtn.textContent = st.stt_loading ? ("Загрузка STT… " + (st.stt_progress||0) + "%") : (st.stt_loaded ? "Сбросить STT" : "Загрузить STT"); }
-    const llmBtn=$("#btnLoadLlm"); const ls=st.llm_server&&st.llm_server.state; const cloud=boot&&boot.config&&boot.config.llm_engine==="cloud"; if(llmBtn){ llmBtn.style.display=cloud?"none":""; llmBtn.disabled = ls==="loading"; const lp=(st.llm_server&&st.llm_server.progress)||0; llmBtn.textContent = ls==="loading" ? ("Загрузка LLM… " + lp + "%") : ((ls==="ready"||ls==="sleeping") ? "Сбросить LLM" : "Загрузить LLM"); llmBtn.title = (st.llm_server&&st.llm_server.detail)||""; }
-    const sb=$("#sbLlm"); if(sb) sb.textContent = cloud ? "облачная" : (({stopped:"не загружена",loading:"загружается",ready:"готова",sleeping:"в памяти (сон)"})[ls]||ls||"не загружена");
+    const llmBtn=$("#btnLoadLlm"); const ls=st.llm_server&&st.llm_server.state; if(llmBtn){ llmBtn.style.display=""; llmBtn.disabled = ls==="loading"; const lp=(st.llm_server&&st.llm_server.progress)||0; llmBtn.textContent = ls==="loading" ? ("Загрузка LLM… " + lp + "%") : ((ls==="ready"||ls==="sleeping") ? "Сбросить LLM" : "Загрузить LLM"); llmBtn.title = (st.llm_server&&st.llm_server.detail)||""; }
+    const sb=$("#sbLlm"); if(sb) sb.textContent = (({cloud:"облачная",stopped:"не загружена",loading:"загружается",ready:"готова",sleeping:"в памяти (сон)"})[ls]||ls||"не загружена");
   }
   function hasRawText(){ const st=boot&&boot.state; return !!(st && st.segments && st.segments.length); }
   function updateActionButtons(){
@@ -651,18 +654,25 @@
       return;
     }
     const view=currentView==="refined"?"refined":"raw";
-    const sig=view+"|"+segs.map(function(s){ return [s.start_ms,s.status||"",s.speaker||"",s.raw||"",JSON.stringify(s.replacements||[])].join("\u0001"); }).join("\u0002");
+    const live=(st&&st.live)||null;
+    const liveSig=live?[live.start_ms||0,live.raw||"",live.refined||"",live.speaker||""].join("\u0001"):"";
+    const sig=view+"|"+liveSig+"|"+segs.map(function(s){ return [s.start_ms,s.status||"",s.speaker||"",s.raw||"",JSON.stringify(s.replacements||[])].join("\u0001"); }).join("\u0002");
     if(box.dataset.view!==view){ box.dataset.view=view; recordRenderSig=null; }
     if(sig===recordRenderSig) return;
     const wasRaw=recordRenderSig!==null;
     const prevTop=box.scrollTop;
     const nearBottom=!wasRaw || (box.scrollHeight-box.scrollTop-box.clientHeight)<40;
     box.className="transcript";
-    if(!segs.length){ box.innerHTML='<div class="empty"><svg class="icon"><use href="#i-record"></use></svg> Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты, распознаётся STT и сразу попадает в ленту.</div>'; recordRenderSig=sig; box.scrollTop=0; return; }
-    box.innerHTML=segs.map(function(s){
+    if(!segs.length && !live){ box.innerHTML='<div class="empty"><svg class="icon"><use href="#i-record"></use></svg> Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты, распознаётся STT и сразу попадает в ленту.</div>'; recordRenderSig=sig; box.scrollTop=0; return; }
+    let html=segs.map(function(s){
       const textHtml = view==="refined" ? replacementHtml(s.raw||"", s.replacements||[], s.id) : esc(s.raw||"");
       return '<div class="seg"><div class="t">'+fmtMs(s.start_ms)+'</div><div class="spk">'+esc(s.speaker||"Спикер 1")+'</div><div class="txt">'+textHtml+'</div><div class="status">'+(s.status==="final"?"готовая":"черновик")+'</div></div>';
     }).join("");
+    if(live){
+      const liveText = view==="refined" ? esc(live.refined||live.raw||"") : esc(live.raw||"");
+      html += '<div class="seg live"><div class="t">'+fmtMs(live.start_ms)+'</div><div class="spk">'+esc(live.speaker||"Спикер 1")+'</div><div class="txt">'+(liveText || '<span class="live-cursor"></span>')+'</div><div class="status">распознаётся</div></div>';
+    }
+    box.innerHTML=html;
     bindRollback(box);
     recordRenderSig=sig;
     box.scrollTop=nearBottom?box.scrollHeight:Math.min(prevTop,box.scrollHeight);
@@ -684,6 +694,7 @@
   }
   async function refreshState(){ const r=await call("state",{}); if(r && r.ok!==false) applyState(r); }
   setInterval(refreshState, 1000);
+  setInterval(function(){ const ph=boot&&boot.state&&boot.state.phase; if(ph==="recording"||ph==="postprocessing") refreshState(); }, 250);
   $$("#viewToggle button").forEach(b => b.addEventListener("click", function(){ if(b.disabled) return; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x===b)); currentView=b.dataset.view; renderRecord(); }));
   async function saveAudioQuick(){ const r=await call("save_config",{audio_source:$("#audioSource").value,input_device:$("#inputDevice").value,chunk_ms:parseInt($("#chunkMs").value||"8000",10),overlap_ms:parseInt($("#overlapMs").value||"800",10)}); return r; }
   $("#btnStart").addEventListener("click", async function(){
@@ -1079,7 +1090,7 @@
     const cloudLlm=$("#llmEngine").value==="cloud";
     $$("#llmInferenceToggle button").forEach(b=>{ b.disabled=cloudLlm; });
     const box=$("#llmModeBox"); if(box){ const keep=["llmServerPort","llmIdleSeconds","llmCtxSize","llmChunkRatio","llmChunkOverlap"]; box.querySelectorAll("input").forEach(el=>{ if(!keep.includes(el.id)) el.disabled=cloudLlm; }); }
-    const st=$("#llmServerStatus"); if(st && cloudLlm) st.textContent="Состояние LLM: облачный провайдер — локальная модель не требуется";
+    const st=$("#llmServerStatus"); if(st && cloudLlm) st.textContent="Состояние LLM: основная модель облачная; локальные этапы используют свой сервер — кнопка «Загрузить LLM»";
   }
   $$("#sttInferenceToggle button").forEach(b=>b.addEventListener("click",function(){ if(b.disabled) return; setModeToggle("#sttInferenceToggle",b.dataset.mode); updateModeLabels(); updateSettingsAvailability(); }));
   $$("#llmInferenceToggle button").forEach(b=>b.addEventListener("click",function(){ if(b.disabled) return; setModeToggle("#llmInferenceToggle",b.dataset.mode); const mode=b.dataset.mode; if(mode==="gpu") $("#llmGpuLayers").value=999; if(mode==="cpu") $("#llmGpuLayers").value=0; if(mode==="hybrid") $("#llmGpuLayers").value=20; updateModeLabels(); updateSettingsAvailability(); }));

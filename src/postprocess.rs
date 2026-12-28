@@ -19,9 +19,8 @@ pub fn unload_llm(_session: &Arc<Session>) {
 
 /// Предпрогрев LLM: запускает llama-server и загружает модель в память.
 pub fn prewarm_llm(session: &Arc<Session>) {
-    if session.cfg.llm_engine == "cloud" { return; }
     let exe = crate::llm::resolve_server_exe(&session.cfg);
-    let model = match crate::llm::llm_model_path(&session.cfg, &session.model_dir) { Ok(m) => m, Err(_) => return };
+    let model = match crate::llm::local_stage_model(&session.cfg, &session.model_dir) { Ok(Some(m)) => m, _ => return };
     let port = session.cfg.llm_server_port;
     let gpu_layers = session.cfg.llm_gpu_layers;
     let idle = session.cfg.llm_idle_seconds;
@@ -30,23 +29,25 @@ pub fn prewarm_llm(session: &Arc<Session>) {
 }
 
 pub fn warm_llm(session: &Arc<Session>) -> Result<crate::llm_server::LlmServerStatus, String> {
-    if session.cfg.llm_engine == "cloud" {
-        return Ok(crate::llm_server::LlmServerStatus { state: "cloud".into(), port: session.cfg.llm_server_port, model: session.cfg.llm_cloud_model.clone(), detail: "облачная LLM: загрузка не требуется".into(), progress: 100 });
-    }
     let exe = crate::llm::resolve_server_exe(&session.cfg);
-    let model = crate::llm::llm_model_path(&session.cfg, &session.model_dir)?;
-    crate::llm_server::warm(&exe, &model, session.cfg.llm_server_port, session.cfg.llm_gpu_layers, session.cfg.llm_idle_seconds, session.cfg.llm_ctx_size)
+    match crate::llm::local_stage_model(&session.cfg, &session.model_dir)? {
+        Some(model) => {
+            if *session.phase.lock().unwrap() != Phase::Recording { crate::stt::stop_server(); }
+            crate::llm_server::warm(&exe, &model, session.cfg.llm_server_port, session.cfg.llm_gpu_layers, session.cfg.llm_idle_seconds, session.cfg.llm_ctx_size)
+        },
+        None => Ok(crate::llm_server::LlmServerStatus { state: "cloud".into(), port: session.cfg.llm_server_port, model: session.cfg.llm_cloud_model.clone(), detail: "облачная LLM: загрузка не требуется".into(), progress: 100 }),
+    }
 }
 
 /// Статус сервера LLM для интерфейса.
 pub fn llm_server_status(session: &Arc<Session>) -> crate::llm_server::LlmServerStatus {
-    let model = crate::llm::llm_model_path(&session.cfg, &session.model_dir).unwrap_or_default();
-    if session.cfg.llm_engine == "cloud" {
-        return crate::llm_server::LlmServerStatus { state: "cloud".into(), port: session.cfg.llm_server_port, model: session.cfg.llm_cloud_model.clone(), detail: "облачная LLM: загрузка не требуется".into(), progress: 100 };
+    match crate::llm::local_stage_model(&session.cfg, &session.model_dir) {
+        Ok(Some(model)) => crate::llm_server::status(session.cfg.llm_server_port, &model).unwrap_or(crate::llm_server::LlmServerStatus {
+            state: "stopped".into(), port: session.cfg.llm_server_port, model: model.display().to_string(), detail: "сервер не запущен".into(), progress: 0,
+        }),
+        Ok(None) => crate::llm_server::LlmServerStatus { state: "cloud".into(), port: session.cfg.llm_server_port, model: session.cfg.llm_cloud_model.clone(), detail: "облачная LLM: загрузка не требуется".into(), progress: 100 },
+        Err(e) => crate::llm_server::LlmServerStatus { state: "stopped".into(), port: session.cfg.llm_server_port, model: String::new(), detail: e, progress: 0 },
     }
-    crate::llm_server::status(session.cfg.llm_server_port, &model).unwrap_or(crate::llm_server::LlmServerStatus {
-        state: "stopped".into(), port: session.cfg.llm_server_port, model: model.display().to_string(), detail: "сервер не запущен".into(), progress: 0,
-    })
 }
 
 /// Остывание: остановить сервер и освободить видеопамять.
@@ -173,6 +174,9 @@ fn begin_stage(session: &Arc<Session>) -> Result<(), String> {
 pub fn run_stage(session: &Arc<Session>, prompt_id: &str, input: &str) -> Result<PostprocessOutput, String> {
     begin_stage(session)?;
     unload_stt(session);
+    if crate::llm::resolve_stage(&session.cfg, &session.model_dir, stage_for_prompt(prompt_id)).map(|m| m.is_local()).unwrap_or(false) {
+        crate::stt::stop_server();
+    }
     let result = (|| -> Result<PostprocessOutput, String> {
         let templates = prompts::load_all(&session.app_root.join("prompts"));
         let tpl = templates.iter().find(|t| t.id == prompt_id).ok_or_else(|| format!("Шаблон «{prompt_id}» не найден"))?;

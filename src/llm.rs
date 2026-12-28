@@ -189,6 +189,20 @@ pub fn resolve_stage(cfg: &crate::config::Config, models_dir: &std::path::Path, 
     })
 }
 
+/// Возвращает путь локальной модели, нужной хотя бы одному этапу (Refine → Protocol → PII).
+/// `Ok(None)` — все этапы облачные; `Err` — локальные этапы настроены, но модель не найдена.
+pub fn local_stage_model(cfg: &crate::config::Config, models_dir: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    let mut first_err: Option<String> = None;
+    for stage in [Stage::Refine, Stage::Protocol, Stage::Pii] {
+        match resolve_stage(cfg, models_dir, stage) {
+            Ok(StageModel::Local { model, .. }) => return Ok(Some(model)),
+            Ok(StageModel::Cloud { .. }) => {}
+            Err(e) => { if first_err.is_none() { first_err = Some(e); } }
+        }
+    }
+    match first_err { Some(e) => Err(e), None => Ok(None) }
+}
+
 pub fn create_for_stage(cfg: &crate::config::Config, models_dir: &std::path::Path, stage: Stage) -> Result<(Box<dyn LlmEngine>, bool), String> {
     let plan = resolve_stage(cfg, models_dir, stage)?;
     let local = plan.is_local();
@@ -285,6 +299,35 @@ mod tests {
         let mut cfg = crate::config::Config::default();
         cfg.protocol_model = models.join("nope.gguf").display().to_string();
         assert!(resolve_stage(&cfg, &models, Stage::Protocol).unwrap_err().contains("не найден"));
+        let _ = std::fs::remove_dir_all(&models);
+    }
+
+    #[test]
+    fn local_stage_model_finds_local_pii_even_with_cloud_main() {
+        let models = temp_models("stage-model");
+        let mut cfg = crate::config::Config::default();
+        cfg.llm_engine = "cloud".into();
+        cfg.llm_cloud_url = "http://localhost:1/v1".into();
+        cfg.refine_model = "cloud".into();
+        cfg.protocol_model = "cloud".into();
+        cfg.pii_model = "".into();
+        cfg.llm_model_path = models.join("model.gguf").display().to_string();
+        let found = local_stage_model(&cfg, &models).unwrap().expect("local pii model");
+        assert_eq!(found, models.join("model.gguf"));
+        let _ = std::fs::remove_dir_all(&models);
+    }
+
+    #[test]
+    fn local_stage_model_prefers_explicit_local_stage_override() {
+        let models = temp_models("stage-override");
+        let mut cfg = crate::config::Config::default();
+        cfg.llm_engine = "cloud".into();
+        cfg.llm_cloud_url = "http://localhost:1/v1".into();
+        cfg.refine_model = models.join("model.gguf").display().to_string();
+        cfg.protocol_model = "cloud".into();
+        cfg.pii_model = "cloud".into();
+        let found = local_stage_model(&cfg, &models).unwrap().expect("explicit local refine");
+        assert_eq!(found, models.join("model.gguf"));
         let _ = std::fs::remove_dir_all(&models);
     }
 }
