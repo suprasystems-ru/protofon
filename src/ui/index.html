@@ -217,6 +217,7 @@
           </div>
           <button class="ghost small" id="btnRefine" disabled><svg class="icon"><use href="#i-spark"></use></svg> Обработать текст LLM</button>
           <button class="ghost small" id="btnProtocol" disabled><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button>
+          <button class="ghost small" id="btnPii" disabled><svg class="icon"><use href="#i-spark"></use></svg> Очистить ПДн</button>
           <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту"><svg class="icon"><use href="#i-refresh"></use></svg> Глоссарий</button>
           <button class="ghost small" id="btnExportRaw"><svg class="icon"><use href="#i-download"></use></svg> .md</button>
           <button class="ghost small" id="btnExportTxt"><svg class="icon"><use href="#i-download"></use></svg> .txt</button>
@@ -242,7 +243,7 @@
             <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры архива:</b><div class="row" id="speakerSlotsArchive" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerArchive" title="Добавить слот спикера"><svg class="icon"><use href="#i-plus"></use></svg> слот</button></div>
             <div class="hint">Имена хранятся в сайдкаре архива и не влияют на другие транскрибации.</div>
           </div>
-          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
+          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Обработать текст LLM</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchivePii"><svg class="icon"><use href="#i-spark"></use></svg> Очистить ПДн</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
       </div>
@@ -330,12 +331,32 @@
             <div class="row" style="margin-top:8px;align-items:center;"><span class="hint" style="min-width:100px;">Режим STT</span><div class="radio-row" id="sttInferenceToggle"><button data-mode="gpu">ВИДЕОКАРТА</button><button data-mode="cpu">ПРОЦЕССОР</button><button data-mode="hybrid">ГИБРИД</button></div><span class="hint" id="sttModeHint"></span></div>
           </div>
           <div class="panel"><h3>LLM (обработка встречи)</h3><div class="row"><label class="f"><span>Движок</span><select id="llmEngine"><option value="local">Локальный llama.cpp</option><option value="cloud">Облачный сервис, совместимый с OpenAI API</option></select></label><label class="f" style="flex:2;"><span>Путь к GGUF-файлу модели LLM</span><div class="row"><input type="text" id="llmModelPath" style="flex:1" /><button type="button" class="ghost small" id="btnPickLlmModel">Выбрать файл…</button></div></label></div><div class="row" style="margin-top:6px;"><label class="f"><span>Адрес сервиса</span><input type="text" id="llmCloudUrl" placeholder="https://api.openai.com/v1" /></label><label class="f"><span>Ключ доступа</span><input type="password" id="llmCloudKey" /></label><label class="f"><span>Модель</span><input type="text" id="llmCloudModel" /></label></div></div>
+          <div class="panel"><h3>Модели этапов</h3>
+            <div class="row">
+              <label class="f"><span>Рефайнинг</span><select id="refineModel"></select></label>
+              <label class="f"><span>Протокол встречи</span><select id="protocolModel"></select></label>
+              <label class="f"><span>Очистка ПДн (только локальная)</span><select id="piiModel"></select></label>
+            </div>
+            <div class="hint">«Как основная LLM» использует движок и модель из блока LLM выше. Очистка ПДн работает только с локальной GGUF-моделью.</div>
+          </div>
+          <div class="panel wide"><h3>Очистка ПДн</h3>
+            <div class="row" style="align-items:flex-start;">
+              <label class="f" style="flex:2;"><span>Промпт очистки ПДн</span><textarea id="piiPromptBody" class="scroll" rows="8"></textarea></label>
+              <div class="col" style="flex:1;min-width:220px;">
+                <div class="row"><button class="primary small" id="btnSavePiiPrompt">Сохранить промпт</button><button class="ghost small" id="btnResetPiiPrompt">Вернуть по умолчанию</button></div>
+                <div class="hint">Системный промпт задаёт формат меток [ФИО:...]/[EMAIL:...]/[ТЕЛЕФОН:...]; приложение преобразует их в [ФИО_1] и т.д.</div>
+              </div>
+            </div>
+            <div class="row" style="margin-top:6px;"><input type="text" id="piiDictFrom" class="grow" placeholder="Слово или фраза для замены" /><input type="text" id="piiDictTo" class="grow" placeholder="Маркер замены, например [СКРЫТО]" /><button class="primary small" id="btnAddPiiDict">Добавить</button></div>
+            <div id="piiDictList" style="margin-top:6px;"></div>
+            <div class="hint">Словарь применяется детерминированно в конце этапа очистки ПДн: регистронезависимо, по границам слов, длинные фразы раньше коротких.</div>
+          </div>
           <div class="panel"><h3>Найдено в папке моделей</h3><div id="modelsLocal" class="scroll" style="max-height:220px;"></div></div>
           <div class="panel"><h3>Доступные модели для скачивания</h3><div id="modelsCatalog" class="scroll" style="max-height:220px;"></div></div>
           <div class="panel"><h3>Режим и сервер LLM</h3>
             <div id="llmModeBox">
               <div class="row"><span class="hint" style="min-width:100px;">Режим LLM</span><div class="radio-row" id="llmInferenceToggle"><button data-mode="gpu">ВИДЕОКАРТА</button><button data-mode="cpu">ПРОЦЕССОР</button><button data-mode="hybrid">ГИБРИД</button></div><label class="f" style="flex:0 0 230px;"><span>Слоёв LLM на видеокарту</span><input type="number" id="llmGpuLayers" min="0" max="999" value="0" /></label></div>
-              <div class="row" style="margin-top:6px;"><label class="f"><span>Порт сервера LLM</span><input type="number" id="llmServerPort" min="1024" max="65535" value="8898" /></label><label class="f"><span>Сон после простоя, сек</span><input type="number" id="llmIdleSeconds" min="0" max="3600" value="60" /></label><label class="f"><span>Размер контекста</span><input type="number" id="llmCtxSize" min="512" max="65536" step="512" value="8192" /></label></div>
+              <div class="row" style="margin-top:6px;"><label class="f"><span>Порт сервера LLM</span><input type="number" id="llmServerPort" min="1024" max="65535" value="8898" /></label><label class="f"><span>Сон после простоя, сек</span><input type="number" id="llmIdleSeconds" min="0" max="3600" value="60" /></label><label class="f"><span>Размер контекста</span><input type="number" id="llmCtxSize" min="512" max="65536" step="512" value="8192" /></label><label class="f"><span>Доля контекста на чанк</span><input type="number" id="llmChunkRatio" min="0.05" max="0.9" step="0.05" value="0.5" /></label><label class="f"><span>Перекрытие чанков, символов</span><input type="number" id="llmChunkOverlap" min="0" max="5000" step="50" value="300" /></label></div>
             </div>
             <div class="hint" id="llmServerStatus">Состояние LLM: сервер не запущен</div>
           </div>
@@ -384,6 +405,7 @@
   let prompts = [];
   let selectedPromptId = null;
   let terms = [];
+  let piiDict = [];
   let glossarySettings = {};
   let refinedText = "";
   let protocolText = "";
@@ -490,12 +512,13 @@
     if(v==="archives") refreshArchives();
     if(v==="glossary") renderTerms();
     if(v==="prompts") loadPrompts();
-    if(v==="settings") refreshModels();
+    if(v==="settings"){ refreshModels(); refreshPiiSettings(); }
   }));
   function markSettingsDirty(){ if(!suppressSettingsDirty) settingsDirty=true; }
-  $("#view-settings").addEventListener("input", markSettingsDirty);
-  $("#view-settings").addEventListener("change", markSettingsDirty);
-  $("#view-settings").addEventListener("click", function(e){ if(e.target.closest("#btnSaveSettings")) return; if(e.target.closest("button,input,select")) settingsDirty=true; });
+  function piiEditorTarget(el){ return !!(el && el.closest && el.closest("#piiPromptBody,#piiDictList,#piiDictFrom,#piiDictTo,#btnSavePiiPrompt,#btnResetPiiPrompt,#btnAddPiiDict")); }
+  $("#view-settings").addEventListener("input", function(e){ if(!piiEditorTarget(e.target)) markSettingsDirty(); });
+  $("#view-settings").addEventListener("change", function(e){ if(!piiEditorTarget(e.target)) markSettingsDirty(); });
+  $("#view-settings").addEventListener("click", function(e){ if(e.target.closest("#btnSaveSettings") || piiEditorTarget(e.target)) return; if(e.target.closest("button,input,select")) settingsDirty=true; });
   // ===== Транскрибация =====
   function setPhase(phase){
     const p=(phase||"idle").toLowerCase();
@@ -545,6 +568,7 @@
     const canProcess = idle && hasRawText();
     const r=$("#btnRefine"); if(r) r.disabled=!canProcess;
     const p=$("#btnProtocol"); if(p) p.disabled=!canProcess;
+    const piiBtn=$("#btnPii"); if(piiBtn) piiBtn.disabled=!canProcess;
   }
   function replacementHtml(raw,reps,segId){
     const sorted=(reps||[]).slice().sort(function(a,b){ return (a.start||0)-(b.start||0); });
@@ -715,18 +739,21 @@
     toast("Нет транскрибации для удаления",true);
   });
   async function runProcess(promptId){
-    if(!llmLoaded()){ toast("Сначала нажмите «Загрузить LLM»",true); return; }
     if(!hasRawText()){ toast("Нет текста для обработки",true); return; }
-    const btn=promptId==="protocol"?$("#btnProtocol"):$("#btnRefine"); if(btn){ btn.disabled=true; }
+    const btn=promptId==="protocol"?$("#btnProtocol"):(promptId==="pii"?$("#btnPii"):$("#btnRefine")); if(btn){ btn.disabled=true; }
     const r=await call("postprocess",{prompt_id:promptId,view:"raw"});
     if(btn){ btn.disabled=false; }
     if(!r.ok){ toast(r.error,true); return; }
     if(promptId==="protocol"){ protocolText=r.text; currentView="protocol"; } else { refinedText=r.text; currentView="llm"; }
     $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view===currentView));
-    updateActionButtons(); renderRecord(); toast(promptId==="protocol"?"Протокол встречи готов":"LLM-текст готов");
+    updateActionButtons(); renderRecord();
+    const baseMsg=promptId==="protocol"?"Протокол встречи готов":(promptId==="pii"?"Текст очищен от ПДн":"LLM-текст готов");
+    const warns=(r.warnings&&r.warnings.length)?(" "+r.warnings.join("; ")):"";
+    toast(baseMsg+warns, !!(r.warnings&&r.warnings.length));
   }
   $("#btnRefine").addEventListener("click", ()=>runProcess("refine"));
   $("#btnProtocol").addEventListener("click", ()=>runProcess("protocol"));
+  $("#btnPii").addEventListener("click", ()=>runProcess("pii"));
   async function exportCurrent(format){
     if(format==="srt" && currentView!=="raw" && currentView!=="refined"){ toast("SRT доступен для транскрипта (Raw/Refined)",true); return; }
     if(currentView==="raw" && !hasRawText() && !currentArchiveName){ toast("Нет текста для выгрузки",true); return; }
@@ -861,19 +888,22 @@
     renderArchive(); updateArchiveButtons();
   }
   function renderArchive(){ const box=$("#archiveDetail"); if(!box) return; if(!archiveData){ box.innerHTML='<div class="empty">Выберите транскрибацию из списка.</div>'; return; } const text=archiveData[archiveView]||""; if(archiveView==="protocol"){ box.className="transcript pre md"; box.innerHTML = text?renderMarkdown(text):'<div class="empty">Протокол встречи ещё не готов</div>'; } else { box.className="transcript pre"; box.innerHTML = text?esc(text):'<div class="empty">'+(archiveView==="raw"?"Исходный текст отсутствует":"Очищенный текст ещё не готов")+'</div>'; } }
-  function updateArchiveButtons(){ const has=archiveData||{}; $$("#archiveTabs button").forEach(function(b){ const v=b.dataset.view; b.disabled = v==="raw" ? !has.raw : !has[v]; }); const idle = !(boot&&boot.state&&(boot.state.phase==="recording"||boot.state.phase==="paused")); const ok=!!archiveData&&idle; if($("#btnArchiveRefine")) $("#btnArchiveRefine").disabled=!ok; if($("#btnArchiveProtocol")) $("#btnArchiveProtocol").disabled=!ok; const hasSel=!!archiveData; if($("#btnArchiveRename")) $("#btnArchiveRename").disabled=!hasSel; if($("#btnArchiveDelete")) $("#btnArchiveDelete").disabled=!hasSel; if($("#btnArchiveExport")) $("#btnArchiveExport").disabled=!archiveData || !String((archiveData||{})[archiveView]||"").trim(); }
+  function updateArchiveButtons(){ const has=archiveData||{}; $$("#archiveTabs button").forEach(function(b){ const v=b.dataset.view; b.disabled = v==="raw" ? !has.raw : !has[v]; }); const idle = !(boot&&boot.state&&(boot.state.phase==="recording"||boot.state.phase==="paused")); const ok=!!archiveData&&idle; if($("#btnArchiveRefine")) $("#btnArchiveRefine").disabled=!ok; if($("#btnArchiveProtocol")) $("#btnArchiveProtocol").disabled=!ok; if($("#btnArchivePii")) $("#btnArchivePii").disabled=!ok; const hasSel=!!archiveData; if($("#btnArchiveRename")) $("#btnArchiveRename").disabled=!hasSel; if($("#btnArchiveDelete")) $("#btnArchiveDelete").disabled=!hasSel; if($("#btnArchiveExport")) $("#btnArchiveExport").disabled=!archiveData || !String((archiveData||{})[archiveView]||"").trim(); }
   $$("#archiveTabs button").forEach(b => b.addEventListener("click", function(){ if(b.disabled) return; $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x===b)); archiveView=b.dataset.view; renderArchive(); updateArchiveButtons(); }));
   async function runArchiveProcess(promptId){
     if(!archiveData){ toast("Выберите транскрибацию",true); return; }
-    if(!llmLoaded()){ toast("Сначала нажмите «Загрузить LLM»",true); return; }
     const r=await call("postprocess",{prompt_id:promptId,archive:archiveName});
     if(!r.ok){ toast(r.error,true); return; }
     const kind=promptId==="protocol"?"protocol":"refined"; archiveData[kind]=r.text; archiveView=kind;
     $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x.dataset.view===kind));
-    renderArchive(); updateArchiveButtons(); toast(promptId==="protocol"?"Протокол встречи готов":"Очищенный текст готов");
+    renderArchive(); updateArchiveButtons();
+    const baseMsg=promptId==="protocol"?"Протокол встречи готов":(promptId==="pii"?"Текст очищен от ПДн":"Очищенный текст готов");
+    const warns=(r.warnings&&r.warnings.length)?(" "+r.warnings.join("; ")):"";
+    toast(baseMsg+warns, !!(r.warnings&&r.warnings.length));
   }
   $("#btnArchiveRefine").addEventListener("click", ()=>runArchiveProcess("refine"));
   $("#btnArchiveProtocol").addEventListener("click", ()=>runArchiveProcess("protocol"));
+  $("#btnArchivePii").addEventListener("click", ()=>runArchiveProcess("pii"));
   $("#btnArchiveExport").addEventListener("click", async function(){
     if(!archiveData){ toast("Выберите транскрибацию",true); return; }
     const text=archiveData[archiveView]||""; if(!text){ toast("Нет текста для выгрузки",true); return; }
@@ -1029,7 +1059,8 @@
     set("#vadThreshold",(+cfg.vad_threshold||0.012).toFixed(3)); set("#ringMs",cfg.ring_ms||60000); set("#tailChars",cfg.tail_chars||400); set("#hotwordsEnabled",cfg.hotwords_enabled===false?"false":"true");
     const sttMode=cfg.stt_inference_mode||cfg.inference_mode||"cpu"; const llmMode=cfg.llm_inference_mode||cfg.inference_mode||"cpu";
     setModeToggle("#sttInferenceToggle",sttMode); setModeToggle("#llmInferenceToggle",llmMode);
-    updateModeLabels(); updateSettingsAvailability();
+    set("#llmChunkRatio",cfg.llm_chunk_ratio==null?0.5:cfg.llm_chunk_ratio); set("#llmChunkOverlap",cfg.llm_chunk_overlap_chars==null?300:cfg.llm_chunk_overlap_chars);
+    updateModeLabels(); updateSettingsAvailability(); fillStageModelSelects();
     $("#sttText").textContent=({gigaam:"GigaAM v4",whisper:"Whisper",parakeet:"Parakeet",vosk:"Vosk",cloud:"Облачный STT"})[cfg.stt_engine||"gigaam"]||(cfg.stt_engine||"gigaam");
   }
   function modeLabel(m){ return ({gpu:"ВИДЕОКАРТА",cpu:"ПРОЦЕССОР",hybrid:"ГИБРИД"})[m]||String(m||"cpu").toUpperCase(); }
@@ -1055,6 +1086,11 @@
   async function saveSettings(){
     const sttMode=currentMode("#sttInferenceToggle"); const llmMode=currentMode("#llmInferenceToggle");
     const args={models_dir:$("#modelsDir").value,stt_inference_mode:sttMode,llm_inference_mode:llmMode,inference_mode:llmMode,llm_gpu_layers:parseInt($("#llmGpuLayers").value||"0",10),stt_engine:$("#sttEngine").value,stt_model_path:$("#sttModelPath").value,cloud_stt_url:$("#cloudSttUrl").value,cloud_stt_key:$("#cloudSttKey").value,cloud_stt_model:$("#cloudSttModel").value,llm_engine:$("#llmEngine").value,llm_model_path:$("#llmModelPath").value,llm_cloud_url:$("#llmCloudUrl").value,llm_cloud_key:$("#llmCloudKey").value,llm_cloud_model:$("#llmCloudModel").value,chunk_ms:parseInt($("#chunkMs").value||"8000",10),overlap_ms:parseInt($("#overlapMs").value||"800",10),vad_threshold:parseFloat($("#vadThreshold").value||"0.012"),ring_ms:parseInt($("#ringMs").value||"60000",10),tail_chars:parseInt($("#tailChars").value||"400",10),hotwords_enabled:$("#hotwordsEnabled").value==="true",llm_server_port:parseInt($("#llmServerPort").value||"8898",10),llm_idle_seconds:parseInt($("#llmIdleSeconds").value||"60",10),llm_ctx_size:parseInt($("#llmCtxSize").value||"8192",10),speaker_diarization:$("#speakerDiarization").checked,speaker_cluster_threshold:parseFloat($("#speakerThreshold").value||"0.75"),speaker_max_speakers:parseInt($("#speakerMax").value||"0",10),speaker_window_shift_ratio:parseFloat($("#speakerWindow").value||"0.15"),speaker_embedding_model:$("#speakerEmbeddingPath").value.trim(),speaker_segmentation_model:$("#speakerSegmentationPath").value.trim()};
+    args.refine_model=$("#refineModel").value;
+    args.protocol_model=$("#protocolModel").value;
+    args.pii_model=$("#piiModel").value;
+    args.llm_chunk_ratio=parseFloat($("#llmChunkRatio").value||"0.5");
+    args.llm_chunk_overlap_chars=parseInt($("#llmChunkOverlap").value||"300",10);
     const r=await call("save_config",args); if(!r.ok){ toast(r.error,true); return false; } toast("Настройки сохранены"); boot=await call("boot",{}); fillSettings(boot.config); updateHeaderButtons(boot.state); refreshModels(); return true;
   }
   $("#btnSaveSettings").addEventListener("click", async function(){ settingsDirty=false; const ok=await saveSettings(); if(!ok) settingsDirty=true; });
@@ -1120,16 +1156,91 @@
         });
       });
     }
+    fillStageModelSelects();
     updateSttHint();
   }
 
 $("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#sttEngine").value; const idMap={gigaam:"gigaam-v4",whisper:"whisper-medium",parakeet:"parakeet",vosk:"vosk-ru"}; const id=idMap[eng]; if(eng==="cloud"){ toast("Для облачного STT скачивание не требуется",true); return; } const m=catalog.find(x=>x.id===id); if(!m || (!m.url && m.id!=="gigaam-v4")){ toast("Для выбранной модели ссылка на скачивание не задана",true); return; } const btn=$("#btnDownloadStt"); btn.disabled=true; btn.innerHTML='<svg class="icon"><use href="#i-loader"></use></svg> загрузка…'; let res; if(id==="gigaam-v4"){ res=await call("model_download",{url:m.url,name:"gigaam-v4.bin",target_subdir:"gigaam-v4"}); if(res.ok){ const p=(($("#modelsDir").value||"").replace(/\\+$/,""))+"\\gigaam-v4"; await call("set_stt_model",{path:p,engine:"gigaam"}); $("#sttModelPath").value=p; } } else { const fname=decodeURIComponent((m.url.split("/").pop()||"").split("?")[0])||(id+".bin"); res=await call("model_download",{url:m.url,name:fname,target_subdir:m.target_subdir||id}); if(res.ok){ const p=m.target_subdir?((($("#modelsDir").value||"").replace(/\\+$/,""))+"\\"+m.target_subdir):(res.path||""); $("#sttModelPath").value=p; await call("set_stt_model",{path:p,engine:eng}); } } btn.disabled=false; btn.innerHTML='<svg class="icon"><use href="#i-download"></use></svg> Скачать выбранную модель'; if(res.ok){ toast("Модель скачана в выбранную папку"); refreshModels(); } else toast(res.error,true); });
+  // ===== Модели этапов и очистка ПДн =====
+  function localLlmOptions(){
+    const base=($("#modelsDir").value||"").replace(/[\\/]+$/,"");
+    return (localModels||[]).filter(function(m){ return m.kind==="llm"; }).map(function(m){
+      const path=(m.files&&m.files[0])||(base+"\\"+m.name);
+      return {value:path,label:m.name||path};
+    });
+  }
+  function fillStageModelSelects(){
+    const cfg=(boot&&boot.config)||{};
+    const locals=localLlmOptions();
+    function fill(sel, val, withCloud, mainLabel){
+      const el=$(sel); if(!el) return;
+      const opts=[];
+      if(mainLabel) opts.push({value:"",label:mainLabel});
+      if(withCloud) opts.push({value:"cloud",label:"Облачная (настройки LLM)"});
+      locals.forEach(function(o){ opts.push(o); });
+      const cur=val||"";
+      if(cur && !opts.some(function(o){ return o.value===cur; })) opts.push({value:cur,label:"Текущая: "+cur});
+      el.innerHTML=opts.map(function(o){ return '<option value="'+esc(o.value)+'">'+esc(o.label)+'</option>'; }).join("");
+      el.value=cur;
+    }
+    fill("#refineModel", cfg.refine_model||"", true, "Как основная LLM");
+    fill("#protocolModel", cfg.protocol_model||"", true, "Как основная LLM");
+    fill("#piiModel", cfg.pii_model||"", false, "Основная локальная модель");
+  }
+  function fillPiiPrompt(){ const p=(prompts||[]).find(function(x){ return x.id==="pii"; }); const el=$("#piiPromptBody"); if(el) el.value=p?(p.body||""):""; }
+  function renderPiiDict(){
+    const box=$("#piiDictList"); if(!box) return;
+    box.innerHTML=(piiDict||[]).length?piiDict.map(function(e){
+      const id=esc(e.id||"");
+      return '<div class="term-row" data-pii-id="'+id+'">'
+        +'<input type="text" data-pii-field="from" value="'+esc(e.from||"")+'" title="Слово/фраза" />'
+        +'<input type="text" data-pii-field="to" value="'+esc(e.to||"")+'" title="Маркер замены" />'
+        +'<label style="display:flex;align-items:center;gap:4px;font-size:11px;"><input type="checkbox" data-pii-field="enabled" '+(e.enabled!==false?'checked':'')+' /> вкл</label>'
+        +'<button class="primary small" data-pii-save="'+id+'"><svg class="icon"><use href="#i-save"></use></svg></button>'
+        +'<button class="danger small" data-pii-del="'+id+'"><svg class="icon"><use href="#i-trash"></use></svg></button>'
+        +'</div>';
+    }).join(""):'<div class="empty">Словарь замен пуст.</div>';
+    box.querySelectorAll("[data-pii-save]").forEach(function(b){
+      b.addEventListener("click", async function(){
+        const row=b.closest(".term-row"); if(!row) return;
+        const r=await call("pii_dict_update",{id:b.dataset.piiSave,from:row.querySelector('[data-pii-field="from"]').value,to:row.querySelector('[data-pii-field="to"]').value,enabled:row.querySelector('[data-pii-field="enabled"]').checked});
+        if(r.ok){ piiDict=r.entries||[]; renderPiiDict(); toast("Запись сохранена"); } else toast(r.error,true);
+      });
+    });
+    box.querySelectorAll("[data-pii-del]").forEach(function(b){
+      b.addEventListener("click", async function(){
+        const r=await call("pii_dict_remove",{id:b.dataset.piiDel});
+        if(r.ok){ piiDict=r.entries||[]; renderPiiDict(); toast("Запись удалена"); } else toast(r.error,true);
+      });
+    });
+  }
+  async function refreshPiiSettings(){
+    const pr=await call("prompts_list",{});
+    if(pr&&pr.ok){ prompts=pr.prompts||[]; }
+    const dr=await call("pii_dict_list",{});
+    if(dr&&dr.ok){ piiDict=dr.entries||[]; }
+    fillPiiPrompt(); renderPiiDict();
+  }
+  $("#btnSavePiiPrompt").addEventListener("click", async function(){
+    const r=await call("prompt_save",{id:"pii",name:"Очистка персональных данных",body:$("#piiPromptBody").value,builtin:true});
+    if(r.ok){ await refreshPiiSettings(); toast("Промпт очистки ПДн сохранён"); } else toast(r.error,true);
+  });
+  $("#btnResetPiiPrompt").addEventListener("click", async function(){
+    const r=await call("prompt_reset",{id:"pii"});
+    if(r.ok){ await refreshPiiSettings(); toast("Промпт возвращён к умолчанию"); } else toast(r.error,true);
+  });
+  $("#btnAddPiiDict").addEventListener("click", async function(){
+    const from=$("#piiDictFrom").value.trim(); const to=$("#piiDictTo").value.trim();
+    if(!from||!to){ toast("Заполните слово и маркер замены",true); return; }
+    const r=await call("pii_dict_add",{from:from,to:to,enabled:true});
+    if(r.ok){ $("#piiDictFrom").value=""; $("#piiDictTo").value=""; piiDict=r.entries||[]; renderPiiDict(); toast("Запись добавлена"); } else toast(r.error,true);
+  });
   // ===== Старт =====
   async function init(){
     bindWindowControls();
     boot=await call("boot",{});
     if(!boot||!boot.ok){ toast("Ошибка запуска",true); return; }
-    const cfg=boot.config||{}; terms=boot.glossary||[]; glossarySettings=boot.glossary_settings||{}; prompts=boot.prompts||[];
+    const cfg=boot.config||{}; terms=boot.glossary||[]; glossarySettings=boot.glossary_settings||{}; prompts=boot.prompts||[]; piiDict=boot.pii_dictionary||[];
     fillSettings(cfg); fillGlossarySettings(); renderTerms();
     const appRootEl=$("#appRoot"); appRootEl.textContent="КАТАЛОГ ПРОГРАММЫ: "+boot.app_root; appRootEl.title=boot.app_root;
     $("#dirsInfo").innerHTML="APP_ROOT: "+esc(boot.app_root)+"<br>config.toml: "+esc(boot.app_root)+"\\config.toml<br>prompts: "+esc(boot.app_root)+"\\prompts<br>logs: "+esc(boot.app_root)+"\\logs<br>экспорт: "+esc(cfg.exports_dir||"")+"<br>модели: "+esc(boot.models_dir||cfg.models_dir||"");
@@ -1137,7 +1248,7 @@ $("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#s
     updateModeLabels(); updateSettingsAvailability();
     await refreshState(); refreshModels(); await refreshBatch(); seedPrompts();
   }
-  async function seedPrompts(){ await loadPrompts(); }
+  async function seedPrompts(){ await loadPrompts(); fillPiiPrompt(); renderPiiDict(); }
   init();
 })();
 </script>
