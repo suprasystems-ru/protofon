@@ -78,6 +78,8 @@
   label.f{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--text-secondary);flex:1;min-width:150px;}
   label.f span{font-family:var(--font-mono);font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--text-muted);}
   .toolbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+.action-col{display:flex;flex-direction:column;gap:6px;align-items:stretch;}
+.action-col button{justify-content:flex-start;white-space:nowrap;}
   .transcript{flex:1;min-height:120px;overflow:auto;background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:10px 12px;}
   .transcript.pre{white-space:pre-wrap;font-size:13.5px;line-height:1.6;font-family:var(--font-ui);}
   .transcript.md{white-space:normal;font-family:var(--font-ui);font-size:13.5px;line-height:1.6;color:var(--text-primary);}
@@ -221,8 +223,8 @@
             <button data-view="protocol" disabled>Протокол встречи</button>
           </div>
           <button class="ghost small" id="btnRefine" disabled><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button>
-          <button class="ghost small" id="btnProtocol" disabled><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button>
           <button class="ghost small" id="btnPii" disabled><svg class="icon"><use href="#i-spark"></use></svg> Обезличить</button>
+          <button class="ghost small" id="btnProtocol" disabled><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button>
           <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту"><svg class="icon"><use href="#i-refresh"></use></svg> Глоссарий</button>
           <button class="ghost small" id="btnExportRaw"><svg class="icon"><use href="#i-download"></use></svg> .md</button>
           <button class="ghost small" id="btnExportTxt"><svg class="icon"><use href="#i-download"></use></svg> .txt</button>
@@ -248,7 +250,7 @@
             <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры архива:</b><div class="row" id="speakerSlotsArchive" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerArchive" title="Добавить слот спикера"><svg class="icon"><use href="#i-plus"></use></svg> слот</button></div>
             <div class="hint">Имена хранятся в сайдкаре архива и не влияют на другие транскрибации.</div>
           </div>
-          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Сырой текст</button><button data-view="refined" disabled>Формализованный</button><button data-view="llm" disabled>Обезличенный</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchivePii"><svg class="icon"><use href="#i-spark"></use></svg> Обезличить</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
+          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Сырой текст</button><button data-view="refined" disabled>Формализованный</button><button data-view="llm" disabled>Обезличенный</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><div class="action-col"><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button><button class="ghost small" id="btnArchivePii"><svg class="icon"><use href="#i-spark"></use></svg> Обезличить</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button></div><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
       </div>
