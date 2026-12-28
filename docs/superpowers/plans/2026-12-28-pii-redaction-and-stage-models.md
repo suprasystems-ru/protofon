@@ -1319,6 +1319,7 @@ git commit -m "feat(postprocess): stage-aware chunked LLM processing and input s
     pub fn working_text_snapshot(&self) -> Option<String> { self.working_text.lock().unwrap().clone() }
     pub fn set_working_text(&self, text: Option<String>) { *self.working_text.lock().unwrap() = text; }
     pub fn copy_working_text_from(&self, other: &Session) {
+        if std::ptr::eq(self, other) { return; }
         let val = other.working_text.lock().unwrap().clone();
         *self.working_text.lock().unwrap() = val;
     }
@@ -1462,7 +1463,7 @@ fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
             if !target_archive.is_empty() {
                 let _ = crate::engine::save_archive_processed(&ctx.app_root, &target_archive, kind, &out.text);
             }
-            if stage != crate::llm::Stage::Protocol {
+            if stage != crate::llm::Stage::Protocol && archive.trim().is_empty() {
                 s.set_working_text(Some(out.text.clone()));
             }
             json!({ "ok": true, "text": out.text, "prompt_id": out.prompt_id, "kind": kind, "warnings": out.warnings })
