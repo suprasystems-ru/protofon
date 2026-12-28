@@ -3,6 +3,7 @@
 //! Zero-Leak Root: всё состояние внутри APP_ROOT.
 mod app_root;
 mod batch;
+mod chunking;
 mod diarize;
 mod audio;
 mod config;
