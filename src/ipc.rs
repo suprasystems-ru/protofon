@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::engine::{self, Phase, Session};
 use crate::config::Config;
 use crate::glossary::Glossary;
+use crate::pii::PiiDictionary;
 use crate::speakers::SpeakerBook;
 
 pub struct Ctx {
@@ -42,11 +43,11 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
         "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
-        "stop" => { let s = ctx.session(); engine::stop_recording(&s); let rec = s.record_path.lock().map(|x| x.clone()).unwrap_or_default(); if s.cfg.speaker_diarization && !rec.is_empty() && !s.segments.lock().unwrap().is_empty() { match crate::diarize::refine_session(&s, std::path::Path::new(&rec)) { Ok(n) => eprintln!("[speaker] live diarization refined {n} segments"), Err(e) => eprintln!("[speaker] live diarization failed: {e}") } } if !rec.is_empty() { let _ = std::fs::remove_file(&rec); } if let Ok(mut x) = s.record_path.lock() { x.clear(); } let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { let mut title = str_arg(&args, "name"); if title.trim().is_empty() { title = str_arg(&args, "title"); } match engine::save_archive_with_title(&ctx.app_root, &title, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); let _ = s.speaker_book_snapshot().save_archive(&path); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
+        "stop" => { let s = ctx.session(); engine::stop_recording(&s); s.set_working_text(None); let rec = s.record_path.lock().map(|x| x.clone()).unwrap_or_default(); if s.cfg.speaker_diarization && !rec.is_empty() && !s.segments.lock().unwrap().is_empty() { match crate::diarize::refine_session(&s, std::path::Path::new(&rec)) { Ok(n) => eprintln!("[speaker] live diarization refined {n} segments"), Err(e) => eprintln!("[speaker] live diarization failed: {e}") } } if !rec.is_empty() { let _ = std::fs::remove_file(&rec); } if let Ok(mut x) = s.record_path.lock() { x.clear(); } let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { let mut title = str_arg(&args, "name"); if title.trim().is_empty() { title = str_arg(&args, "title"); } match engine::save_archive_with_title(&ctx.app_root, &title, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); let _ = s.speaker_book_snapshot().save_archive(&path); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
         "archives_list" => match engine::list_archives(&ctx.app_root) { Ok(items) => json!({"ok":true,"items":items.into_iter().map(|(name,modified)| json!({"name":name,"modified":modified})).collect::<Vec<_>>()}), Err(e) => err(&e) },
         "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text,"refined":engine::read_archive_processed(&ctx.app_root,&name,"refined").unwrap_or_default(),"protocol":engine::read_archive_processed(&ctx.app_root,&name,"protocol").unwrap_or_default()}),Err(e)=>err(&e)} },
         "archive_rename" => { let name=str_arg(&args,"name"); let title=str_arg(&args,"title"); match engine::rename_archive(&ctx.app_root, &name, &title) { Ok(new_name) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { *active = new_name.clone(); } drop(active); json!({"ok":true,"name":new_name,"message":"Транскрибация переименована"}) }, Err(e)=>err(&e) } },
-        "archive_delete" => { let name=str_arg(&args,"name"); match engine::delete_archive(&ctx.app_root, &name) { Ok(()) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { active.clear(); } drop(active); ok("Транскрибация удалена") }, Err(e)=>err(&e) } },
+        "archive_delete" => { let name=str_arg(&args,"name"); match engine::delete_archive(&ctx.app_root, &name) { Ok(()) => { let was_active = { let mut active=ctx.active_archive.lock().unwrap(); let hit = *active == name; if hit { active.clear(); } hit }; if was_active { ctx.session().set_working_text(None); } ok("Транскрибация удалена") }, Err(e)=>err(&e) } },
         "clear" => { let s=ctx.session(); engine::stop_recording(&s); engine::clear_session(&s); *ctx.active_archive.lock().unwrap()=String::new(); ok("Очищено") },
         "save_config" => save_config(ctx, &args),
         "glossary_list" => { let s = ctx.session(); let g = s.glossary_snapshot(); json!({ "ok": true, "terms": g.terms, "settings": g.settings }) },
@@ -221,6 +222,10 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "prompt_save" => { let t: crate::prompts::PromptTemplate = serde_json::from_value(args.clone()).unwrap_or(crate::prompts::PromptTemplate { id: String::new(), name: String::new(), body: String::new(), builtin: false }); if t.id.is_empty() { return err("Пустой id шаблона"); } match crate::prompts::save(&ctx.app_root.join("prompts"), &t) { Ok(_) => ok("сохранено"), Err(e) => err(&e) } }
         "prompt_reset" => { let id = str_arg(&args, "id"); match crate::prompts::reset_default(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("Шаблон возвращён к умолчанию"), Err(e) => err(&e) } },
         "prompt_delete" => { let id = str_arg(&args, "id"); match crate::prompts::delete(&ctx.app_root.join("prompts"), &id) { Ok(_) => ok("удалено"), Err(e) => err(&e) } }
+        "pii_dict_list" => pii_dict_list(ctx),
+        "pii_dict_add" => pii_dict_add(ctx, &args),
+        "pii_dict_update" => pii_dict_update(ctx, &args),
+        "pii_dict_remove" => pii_dict_remove(ctx, &args),
         "postprocess" => postprocess(ctx, &args),
         "export" => export(ctx, &args),
         "llm_warm" => { let s = ctx.session(); let model = crate::llm::llm_model_path(&s.cfg, &s.model_dir).unwrap_or_default(); let exe = crate::llm::resolve_server_exe(&s.cfg); match crate::llm_server::warm(&exe, &model, s.cfg.llm_server_port, s.cfg.llm_gpu_layers, s.cfg.llm_idle_seconds, s.cfg.llm_ctx_size).and_then(|st| serde_json::to_value(st).map_err(|e| e.to_string())) { Ok(v) => json!({ "ok": true, "server": v }), Err(e) => err(&e) } },
@@ -413,6 +418,49 @@ fn persist_glossary(ctx: &Arc<Ctx>, s: &Arc<Session>, g: Glossary, msg: &str) ->
     ok(msg)
 }
 
+fn pii_dict_list(ctx: &Arc<Ctx>) -> Value {
+    match PiiDictionary::load(&ctx.app_root) {
+        Ok(d) => json!({ "ok": true, "entries": d.entries }),
+        Err(e) => err(&e),
+    }
+}
+
+fn pii_dict_add(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let from = str_arg(args, "from");
+    let to = str_arg(args, "to");
+    let enabled = args.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
+    let mut d = match PiiDictionary::load(&ctx.app_root) { Ok(d) => d, Err(e) => return err(&e) };
+    if let Err(e) = d.add(&from, &to, enabled) { return err(&e); }
+    match d.save(&ctx.app_root) {
+        Ok(()) => json!({ "ok": true, "entries": d.entries, "message": "Запись добавлена" }),
+        Err(e) => err(&e),
+    }
+}
+
+fn pii_dict_update(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let id = str_arg(args, "id");
+    if id.trim().is_empty() { return err("Не указан id записи словаря ПДн"); }
+    let from = args.get("from").and_then(|x| x.as_str());
+    let to = args.get("to").and_then(|x| x.as_str());
+    let enabled = args.get("enabled").and_then(|x| x.as_bool());
+    let mut d = match PiiDictionary::load(&ctx.app_root) { Ok(d) => d, Err(e) => return err(&e) };
+    if let Err(e) = d.update(&id, from, to, enabled) { return err(&e); }
+    match d.save(&ctx.app_root) {
+        Ok(()) => json!({ "ok": true, "entries": d.entries, "message": "Запись сохранена" }),
+        Err(e) => err(&e),
+    }
+}
+
+fn pii_dict_remove(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let id = str_arg(args, "id");
+    let mut d = match PiiDictionary::load(&ctx.app_root) { Ok(d) => d, Err(e) => return err(&e) };
+    if let Err(e) = d.remove(&id) { return err(&e); }
+    match d.save(&ctx.app_root) {
+        Ok(()) => json!({ "ok": true, "entries": d.entries, "message": "Запись удалена" }),
+        Err(e) => err(&e),
+    }
+}
+
 fn rewrite_archive_speaker(root: &std::path::Path, name: &str, old: &str, new: &str, path: &std::path::Path) {
     if old.trim().is_empty() || old == new { return; }
     let from = format!("] {old}: ");
@@ -464,6 +512,7 @@ fn bootstrap(ctx: &Arc<Ctx>) -> Value {
         "glossary": s.glossary_snapshot().terms,
         "glossary_settings": s.glossary_snapshot().settings,
         "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")),
+        "pii_dictionary": PiiDictionary::load(&ctx.app_root).map(|d| d.entries).unwrap_or_default(),
         "models_dir": ctx.model_dir.lock().unwrap().display().to_string(),
     })
 }
@@ -532,6 +581,7 @@ fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Sess
     let model_dir = ctx.model_dir.lock().unwrap().clone();
     let s = Session::new(cfg.clone(), old.glossary_snapshot(), ctx.app_root.clone(), model_dir);
     s.set_speaker_book(old.speaker_book_snapshot());
+    s.copy_working_text_from(old);
     let copied = old.segments.lock().unwrap().clone();
     let max_id = copied.iter().map(|x| x.id).max().unwrap_or(0);
     *s.segments.lock().unwrap() = copied;
@@ -546,20 +596,37 @@ fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Sess
 
 fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let id = str_arg(args, "prompt_id");
-    let pre = ctx.session(); if pre.cfg.llm_engine != "cloud" { let status = crate::postprocess::llm_server_status(&pre); if status.state == "stopped" { return err("Сначала нажмите «Загрузить LLM»"); } }
-    let view = args.get("view").and_then(|x| x.as_str()).unwrap_or("raw").to_string();
+    let stage = crate::postprocess::stage_for_prompt(&id);
     let selection = args.get("selection").and_then(|x| x.as_str()).map(|s| s.to_string());
     let archive = str_arg(args, "archive");
     let s = ctx.session();
-    let transcript = if !archive.trim().is_empty() { match crate::engine::read_archive(&ctx.app_root, &archive) { Ok(t) => t, Err(e) => return err(&e) } }
-        else if let Some(sel) = selection { sel } else { crate::postprocess::full_transcript(&s, &view) };
-    if transcript.trim().is_empty() { return err("Нет текста для обработки"); }
-    match crate::postprocess::run(&s, &id, None, &transcript) {
+    let active = ctx.active_archive.lock().unwrap().clone();
+    let target = if !archive.trim().is_empty() { archive.trim().to_string() } else { active };
+    let active_raw = crate::postprocess::full_transcript(&s, "raw");
+    let (raw, refined, working, target_archive) = if !archive.trim().is_empty() {
+        let a = archive.trim();
+        let raw = match crate::engine::read_archive(&ctx.app_root, a) { Ok(t) => t, Err(e) => return err(&e) };
+        let refined = crate::engine::read_archive_processed(&ctx.app_root, a, "refined");
+        (raw, refined, None, a.to_string())
+    } else if !target.is_empty() {
+        let raw = match crate::engine::read_archive(&ctx.app_root, &target) { Ok(t) => t, Err(e) => return err(&e) };
+        let refined = crate::engine::read_archive_processed(&ctx.app_root, &target, "refined");
+        (raw, refined, None, target)
+    } else {
+        (active_raw, None, s.working_text_snapshot(), String::new())
+    };
+    let input = crate::postprocess::choose_stage_input(stage, selection.as_deref(), &raw, refined.as_deref(), working.as_deref());
+    if input.trim().is_empty() { return err("Нет текста для обработки"); }
+    match crate::postprocess::run_stage(&s, &id, &input) {
         Ok(out) => {
-            let kind = if id == "protocol" { "protocol" } else { "refined" };
-            let target = if !archive.trim().is_empty() { archive.clone() } else { ctx.active_archive.lock().unwrap().clone() };
-            if !target.is_empty() { let _ = crate::engine::save_archive_processed(&ctx.app_root, &target, kind, &out.text); }
-            json!({ "ok": true, "text": out.text, "prompt_id": out.prompt_id, "kind": kind })
+            let kind = if stage == crate::llm::Stage::Protocol { "protocol" } else { "refined" };
+            if !target_archive.is_empty() {
+                let _ = crate::engine::save_archive_processed(&ctx.app_root, &target_archive, kind, &out.text);
+            }
+            if stage != crate::llm::Stage::Protocol && archive.trim().is_empty() {
+                s.set_working_text(Some(out.text.clone()));
+            }
+            json!({ "ok": true, "text": out.text, "prompt_id": out.prompt_id, "kind": kind, "warnings": out.warnings })
         },
         Err(e) => err(&e),
     }

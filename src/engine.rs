@@ -64,6 +64,7 @@ pub struct Session {
     pub phase: Mutex<Phase>,
     pub segments: Mutex<Vec<Segment>>,
     pub draft_text: Mutex<String>,
+    pub working_text: Mutex<Option<String>>,
     pub started_at: Mutex<Option<std::time::Instant>>,
     pub paused_elapsed_ms: Mutex<u64>,
     pub capture: Mutex<Option<crate::audio::CaptureHandle>>,
@@ -111,6 +112,7 @@ impl Session {
             phase: Mutex::new(Phase::Idle),
             segments: Mutex::new(Vec::new()),
             draft_text: Mutex::new(String::new()),
+            working_text: Mutex::new(None),
             started_at: Mutex::new(None),
             paused_elapsed_ms: Mutex::new(0),
             capture: Mutex::new(None),
@@ -132,6 +134,13 @@ impl Session {
         let compiled = g.compile();
         *self.glossary.lock().unwrap() = g;
         *self.compiled_glossary.lock().unwrap() = compiled;
+    }
+    pub fn working_text_snapshot(&self) -> Option<String> { self.working_text.lock().unwrap().clone() }
+    pub fn set_working_text(&self, text: Option<String>) { *self.working_text.lock().unwrap() = text; }
+    pub fn copy_working_text_from(&self, other: &Session) {
+        if std::ptr::eq(self, other) { return; }
+        let val = other.working_text.lock().unwrap().clone();
+        *self.working_text.lock().unwrap() = val;
     }
     pub fn normalize_text(&self, text: &str) -> NormalizedText {
         let g = self.compiled_glossary.lock().unwrap();
@@ -496,6 +505,7 @@ pub fn clear_session(session: &Arc<Session>) {
     if let Ok(mut x) = session.record_path.lock() { x.clear(); }
     session.segments.lock().unwrap().clear();
     session.draft_text.lock().unwrap().clear();
+    session.working_text.lock().unwrap().take();
     *session.commit.lock().unwrap() = CommitState::default();
     *session.paused_elapsed_ms.lock().unwrap() = 0;
 }
@@ -684,5 +694,18 @@ mod tests {
         let text = crate::postprocess::full_transcript(&s, "raw");
         let low = text.to_lowercase();
         assert!(low.contains("протофон") || low.contains("проверка"), "unexpected transcript: {text}");
+    }
+
+    #[test]
+    fn working_text_is_set_copied_and_cleared() {
+        let a = Session::new(Config::default(), Glossary::default(), std::path::PathBuf::from("."), std::path::PathBuf::from("."));
+        let b = Session::new(Config::default(), Glossary::default(), std::path::PathBuf::from("."), std::path::PathBuf::from("."));
+        assert!(a.working_text_snapshot().is_none());
+        a.set_working_text(Some("pii text".into()));
+        assert_eq!(a.working_text_snapshot().as_deref(), Some("pii text"));
+        b.copy_working_text_from(&a);
+        assert_eq!(b.working_text_snapshot().as_deref(), Some("pii text"));
+        clear_session(&a);
+        assert!(a.working_text_snapshot().is_none());
     }
 }
