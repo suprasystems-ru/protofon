@@ -888,11 +888,14 @@
     renderArchive(); updateArchiveButtons();
   }
   function renderArchive(){ const box=$("#archiveDetail"); if(!box) return; if(!archiveData){ box.innerHTML='<div class="empty">Выберите транскрибацию из списка.</div>'; return; } const text=archiveData[archiveView]||""; if(archiveView==="protocol"){ box.className="transcript pre md"; box.innerHTML = text?renderMarkdown(text):'<div class="empty">Протокол встречи ещё не готов</div>'; } else { box.className="transcript pre"; box.innerHTML = text?esc(text):'<div class="empty">'+(archiveView==="raw"?"Исходный текст отсутствует":"Очищенный текст ещё не готов")+'</div>'; } }
-  function updateArchiveButtons(){ const has=archiveData||{}; $$("#archiveTabs button").forEach(function(b){ const v=b.dataset.view; b.disabled = v==="raw" ? !has.raw : !has[v]; }); const idle = !(boot&&boot.state&&(boot.state.phase==="recording"||boot.state.phase==="paused")); const ok=!!archiveData&&idle; if($("#btnArchiveRefine")) $("#btnArchiveRefine").disabled=!ok; if($("#btnArchiveProtocol")) $("#btnArchiveProtocol").disabled=!ok; if($("#btnArchivePii")) $("#btnArchivePii").disabled=!ok; const hasSel=!!archiveData; if($("#btnArchiveRename")) $("#btnArchiveRename").disabled=!hasSel; if($("#btnArchiveDelete")) $("#btnArchiveDelete").disabled=!hasSel; if($("#btnArchiveExport")) $("#btnArchiveExport").disabled=!archiveData || !String((archiveData||{})[archiveView]||"").trim(); }
+  function updateArchiveButtons(){ const has=archiveData||{}; $$("#archiveTabs button").forEach(function(b){ const v=b.dataset.view; b.disabled = v==="raw" ? !has.raw : !has[v]; }); const idle = !(boot&&boot.state&&boot.state.phase&&boot.state.phase!=="idle"); const ok=!!archiveData&&idle; if($("#btnArchiveRefine")) $("#btnArchiveRefine").disabled=!ok; if($("#btnArchiveProtocol")) $("#btnArchiveProtocol").disabled=!ok; if($("#btnArchivePii")) $("#btnArchivePii").disabled=!ok; const hasSel=!!archiveData; if($("#btnArchiveRename")) $("#btnArchiveRename").disabled=!hasSel; if($("#btnArchiveDelete")) $("#btnArchiveDelete").disabled=!hasSel; if($("#btnArchiveExport")) $("#btnArchiveExport").disabled=!archiveData || !String((archiveData||{})[archiveView]||"").trim(); }
   $$("#archiveTabs button").forEach(b => b.addEventListener("click", function(){ if(b.disabled) return; $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x===b)); archiveView=b.dataset.view; renderArchive(); updateArchiveButtons(); }));
   async function runArchiveProcess(promptId){
     if(!archiveData){ toast("Выберите транскрибацию",true); return; }
+    const btn=promptId==="protocol"?$("#btnArchiveProtocol"):(promptId==="pii"?$("#btnArchivePii"):$("#btnArchiveRefine")); if(btn){ btn.disabled=true; }
     const r=await call("postprocess",{prompt_id:promptId,archive:archiveName});
+    if(btn){ btn.disabled=false; }
+    updateArchiveButtons();
     if(!r.ok){ toast(r.error,true); return; }
     const kind=promptId==="protocol"?"protocol":"refined"; archiveData[kind]=r.text; archiveView=kind;
     $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x.dataset.view===kind));
@@ -1075,7 +1078,7 @@
     const sh=$("#sttModeHint"); if(sh) sh.textContent=cloudStt?"Облачный STT: режим STT не используется":"GPU — только при наличии CUDA-провайдера sherpa; иначе автоматически CPU.";
     const cloudLlm=$("#llmEngine").value==="cloud";
     $$("#llmInferenceToggle button").forEach(b=>{ b.disabled=cloudLlm; });
-    const box=$("#llmModeBox"); if(box) box.querySelectorAll("input").forEach(el=>{ el.disabled=cloudLlm; });
+    const box=$("#llmModeBox"); if(box){ const keep=["llmServerPort","llmIdleSeconds","llmCtxSize","llmChunkRatio","llmChunkOverlap"]; box.querySelectorAll("input").forEach(el=>{ if(!keep.includes(el.id)) el.disabled=cloudLlm; }); }
     const st=$("#llmServerStatus"); if(st && cloudLlm) st.textContent="Состояние LLM: облачный провайдер — локальная модель не требуется";
   }
   $$("#sttInferenceToggle button").forEach(b=>b.addEventListener("click",function(){ if(b.disabled) return; setModeToggle("#sttInferenceToggle",b.dataset.mode); updateModeLabels(); updateSettingsAvailability(); }));
@@ -1218,7 +1221,7 @@ $("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#s
     const pr=await call("prompts_list",{});
     if(pr&&pr.ok){ prompts=pr.prompts||[]; }
     const dr=await call("pii_dict_list",{});
-    if(dr&&dr.ok){ piiDict=dr.entries||[]; }
+    if(dr&&dr.ok){ piiDict=dr.entries||[]; } else if(dr&&dr.error){ toast(dr.error,true); }
     fillPiiPrompt(); renderPiiDict();
   }
   $("#btnSavePiiPrompt").addEventListener("click", async function(){
@@ -1241,6 +1244,7 @@ $("#btnDownloadStt").addEventListener("click", async function(){ const eng=$("#s
     boot=await call("boot",{});
     if(!boot||!boot.ok){ toast("Ошибка запуска",true); return; }
     const cfg=boot.config||{}; terms=boot.glossary||[]; glossarySettings=boot.glossary_settings||{}; prompts=boot.prompts||[]; piiDict=boot.pii_dictionary||[];
+    if(boot.pii_dictionary_error) setTimeout(function(){ toast(boot.pii_dictionary_error,true); }, 300);
     fillSettings(cfg); fillGlossarySettings(); renderTerms();
     const appRootEl=$("#appRoot"); appRootEl.textContent="КАТАЛОГ ПРОГРАММЫ: "+boot.app_root; appRootEl.title=boot.app_root;
     $("#dirsInfo").innerHTML="APP_ROOT: "+esc(boot.app_root)+"<br>config.toml: "+esc(boot.app_root)+"\\config.toml<br>prompts: "+esc(boot.app_root)+"\\prompts<br>logs: "+esc(boot.app_root)+"\\logs<br>экспорт: "+esc(cfg.exports_dir||"")+"<br>модели: "+esc(boot.models_dir||cfg.models_dir||"");

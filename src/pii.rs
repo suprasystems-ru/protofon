@@ -98,6 +98,18 @@ fn unique_id(dict: &PiiDictionary, from: &str) -> String {
 
 /// Детерминированная замена слов словаря: длинные фразы раньше коротких,
 /// регистронезависимо, по границам слов, без интерпретации `$` в маркере.
+fn is_word_char(c: char) -> bool { c.is_alphanumeric() || c == '_' }
+
+/// Границы `\b` добавляются только с той стороны, где край слова — буква/цифра/`_`,
+/// иначе `@ivan`, `+7 ...`, `C++` не заменялись бы из-за отсутствия word boundary.
+fn dictionary_pattern(from: &str) -> String {
+    let mut p = String::from("(?i)");
+    if from.chars().next().map(is_word_char).unwrap_or(false) { p.push_str(r"\b"); }
+    p.push_str(&regex::escape(from));
+    if from.chars().last().map(is_word_char).unwrap_or(false) { p.push_str(r"\b"); }
+    p
+}
+
 pub fn apply_dictionary(text: &str, dict: &PiiDictionary) -> String {
     let mut out = text.to_string();
     let mut entries: Vec<&PiiDictEntry> = dict.entries.iter()
@@ -105,7 +117,7 @@ pub fn apply_dictionary(text: &str, dict: &PiiDictionary) -> String {
         .collect();
     entries.sort_by(|a, b| b.from.trim().chars().count().cmp(&a.from.trim().chars().count()));
     for e in entries {
-        let pattern = format!(r"(?i)\b{}\b", regex::escape(e.from.trim()));
+        let pattern = dictionary_pattern(e.from.trim());
         let Ok(re) = regex::Regex::new(&pattern) else { continue; };
         let to = e.to.trim().to_string();
         out = re.replace_all(&out, move |_: &regex::Captures| to.clone()).into_owned();
@@ -153,7 +165,7 @@ fn normalize_key(cat: PiiCategory, value: &str) -> String {
 }
 
 fn marker_regex() -> regex::Regex {
-    regex::Regex::new(r"(?i)\[\s*(ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)\s*(?:_(\d+)|:\s*([^\]\r\n]+?)\s*)\]").expect("валидный regex маркеров ПДн")
+    regex::Regex::new(r"(?i)\[\s*(ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)\s*(?:_\s*(\d+)|:\s*([^\]\r\n]+?)\s*)\]").expect("валидный regex маркеров ПДн")
 }
 
 /// Превращает `[ФИО:Иван Иванов]` в `[ФИО_1]` и нормализует готовые `[КАТЕГОРИЯ_N]`.
@@ -199,11 +211,14 @@ pub fn normalize_markers(text: &str) -> String {
 
 pub fn remaining_sensitive_warnings(text: &str) -> Vec<String> {
     let mut warnings = Vec::new();
+    // Маркеры, которые мы сами вставили, не должны давать ложных срабатываний.
+    let marker_re = regex::Regex::new(r"(?i)\[(?:ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)_\s*\d+\]").expect("marker mask regex");
+    let scan = marker_re.replace_all(text, " ").into_owned();
     let email_re = regex::Regex::new(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}").expect("email regex");
-    let email_count = email_re.find_iter(text).count();
+    let email_count = email_re.find_iter(&scan).count();
     if email_count > 0 { warnings.push(format!("В тексте остались фрагменты, похожие на email: {email_count}")); }
     let phone_re = regex::Regex::new(r"\+?\d[\d\s()\-]{8,}\d").expect("phone regex");
-    let phone_count = phone_re.find_iter(text).filter(|m| {
+    let phone_count = phone_re.find_iter(&scan).filter(|m| {
         let digits = m.as_str().chars().filter(|c| c.is_ascii_digit()).count();
         (10..=11).contains(&digits)
     }).count();
@@ -249,6 +264,13 @@ mod tests {
     }
 
     #[test]
+    fn marker_numbers_allow_spaces_around_underscore() {
+        let out = normalize_markers("Уже [ФИО _ 2], новый [ФИО:Новый Человек].");
+        assert!(out.contains("[ФИО_2]"));
+        assert!(out.contains("[ФИО_3]"));
+    }
+
+    #[test]
     fn dictionary_replaces_case_insensitive_longest_first_and_skips_disabled() {
         let mut d = PiiDictionary::default();
         d.add("Проект Альфа", "[ПРОЕКТ]", true).unwrap();
@@ -265,6 +287,16 @@ mod tests {
         d.add("Иван", "$1", true).unwrap();
         let out = apply_dictionary("[ФИО_1] сказал: Иван", &d);
         assert_eq!(out, "[ФИО_1] сказал: $1");
+    }
+
+    #[test]
+    fn dictionary_boundaries_work_for_non_word_edges() {
+        let mut d = PiiDictionary::default();
+        d.add("@ivan", "[ЛОГИН]", true).unwrap();
+        d.add("+7 999 123-45-67", "[ТЕЛ]", true).unwrap();
+        d.add("C++", "[ЯЗЫК]", true).unwrap();
+        let out = apply_dictionary("пишите @ivan, звоните +7 999 123-45-67, учим C++", &d);
+        assert_eq!(out, "пишите [ЛОГИН], звоните [ТЕЛ], учим [ЯЗЫК]");
     }
 
     #[test]
@@ -294,5 +326,10 @@ mod tests {
         assert!(w.iter().any(|x| x.contains("email")));
         assert!(w.iter().any(|x| x.contains("телефон")));
         assert!(remaining_sensitive_warnings("[ФИО_1] говорит [ТЕЛЕФОН_1]").is_empty());
+    }
+
+    #[test]
+    fn warnings_ignore_canonical_markers_with_numeric_suffix() {
+        assert!(remaining_sensitive_warnings("[ТЕЛЕФОН_89991234567] и [EMAIL_1]").is_empty());
     }
 }

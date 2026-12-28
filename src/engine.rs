@@ -373,7 +373,14 @@ fn processed_path(root: &std::path::Path, name: &str, kind: &str) -> Result<std:
 pub fn save_archive_processed(root: &std::path::Path, name: &str, kind: &str, text: &str) -> Result<(), String> {
     let path = processed_path(root, name, kind)?;
     if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-    std::fs::write(&path, text.as_bytes()).map_err(|e| e.to_string())
+    let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("out");
+    let tmp = path.with_file_name(format!("{file_name}.tmp-{}-{}", std::process::id(), crate::util::now_unix()));
+    std::fs::write(&tmp, text.as_bytes()).map_err(|e| format!("Не удалось записать {}: {e}", tmp.display()))?;
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Не удалось сохранить {}: {e}", path.display()));
+    }
+    Ok(())
 }
 pub fn read_archive_processed(root: &std::path::Path, name: &str, kind: &str) -> Option<String> {
     processed_path(root, name, kind).ok().and_then(|p| std::fs::read_to_string(p).ok())
@@ -425,7 +432,9 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     if !session.stt_loaded.load(Ordering::Relaxed) { return Err("Сначала нажмите «Загрузить STT»".into()); }
     let mut phase = session.phase.lock().unwrap();
     if *phase == Phase::Recording { return Ok(()); }
+    if *phase == Phase::PostProcessing { return Err("Дождитесь завершения обработки".into()); }
     if *phase == Phase::Paused { session.sink.ring.lock().unwrap().clear(); session.commit.lock().unwrap().samples_processed = 0; }
+    else { session.set_working_text(None); }
     // Загружаем только STT.
     let mut stt_guard = session.stt.lock().unwrap();
     if stt_guard.is_none() { *stt_guard = Some(crate::stt::create(&session.cfg, &session.model_dir)); }
@@ -707,5 +716,25 @@ mod tests {
         assert_eq!(b.working_text_snapshot().as_deref(), Some("pii text"));
         clear_session(&a);
         assert!(a.working_text_snapshot().is_none());
+    }
+
+    #[test]
+    fn start_recording_rejects_while_postprocessing() {
+        let s = Session::new(Config::default(), Glossary::default(), std::path::PathBuf::from("."), std::path::PathBuf::from("."));
+        s.stt_loaded.store(true, Ordering::Relaxed);
+        *s.phase.lock().unwrap() = Phase::PostProcessing;
+        let err = start_recording(&s).unwrap_err();
+        assert!(err.contains("Дождитесь"));
+        assert_eq!(*s.phase.lock().unwrap(), Phase::PostProcessing);
+    }
+
+    #[test]
+    fn processed_archive_write_replaces_existing_atomically() {
+        let root = std::env::temp_dir().join(format!("protofon-processed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        save_archive_processed(&root, "a.txt", "refined", "one").unwrap();
+        save_archive_processed(&root, "a.txt", "refined", "two").unwrap();
+        assert_eq!(read_archive_processed(&root, "a.txt", "refined").as_deref(), Some("two"));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -161,10 +161,17 @@ pub fn run_engine(
     Ok(PostprocessOutput { text, prompt_id: prompt_id.to_string(), warnings })
 }
 
+/// Атомарно занимает фазу PostProcessing: параллельные этапы отклоняются.
+fn begin_stage(session: &Arc<Session>) -> Result<(), String> {
+    let mut phase = session.phase.lock().unwrap();
+    if *phase == Phase::Recording { return Err("Сначала остановите запись".into()); }
+    if *phase == Phase::PostProcessing { return Err("Дождитесь завершения текущей обработки".into()); }
+    *phase = Phase::PostProcessing;
+    Ok(())
+}
+
 pub fn run_stage(session: &Arc<Session>, prompt_id: &str, input: &str) -> Result<PostprocessOutput, String> {
-    let prev_phase = *session.phase.lock().unwrap();
-    if prev_phase == Phase::Recording { return Err("Сначала остановите запись".into()); }
-    *session.phase.lock().unwrap() = Phase::PostProcessing;
+    begin_stage(session)?;
     unload_stt(session);
     let result = (|| -> Result<PostprocessOutput, String> {
         let templates = prompts::load_all(&session.app_root.join("prompts"));
@@ -313,5 +320,15 @@ mod tests {
     fn clean_llm_output_strips_fences_and_prefixes() {
         assert_eq!(clean_llm_output("```text\nПривет\n```", "refine"), "Привет");
         assert_eq!(clean_llm_output("Очищенный текст: Привет", "pii"), "Привет");
+    }
+
+    #[test]
+    fn stage_runs_are_serialized_by_phase() {
+        let s = Session::new(crate::config::Config::default(), crate::glossary::Glossary::default(), std::path::PathBuf::from("."), std::path::PathBuf::from("."));
+        assert!(begin_stage(&s).is_ok());
+        assert_eq!(*s.phase.lock().unwrap(), Phase::PostProcessing);
+        assert!(begin_stage(&s).unwrap_err().contains("Дождитесь"));
+        *s.phase.lock().unwrap() = Phase::Recording;
+        assert!(begin_stage(&s).unwrap_err().contains("остановите"));
     }
 }

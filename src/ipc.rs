@@ -504,6 +504,10 @@ fn pick_save_file(args: &Value) -> Value {
 
 fn bootstrap(ctx: &Arc<Ctx>) -> Value {
     let s = ctx.session();
+    let (pii_dictionary, pii_dictionary_error) = match PiiDictionary::load(&ctx.app_root) {
+        Ok(d) => (d.entries, String::new()),
+        Err(e) => (Vec::new(), e),
+    };
     json!({
         "ok": true,
         "app_root": ctx.app_root.display().to_string(),
@@ -512,7 +516,8 @@ fn bootstrap(ctx: &Arc<Ctx>) -> Value {
         "glossary": s.glossary_snapshot().terms,
         "glossary_settings": s.glossary_snapshot().settings,
         "prompts": crate::prompts::load_all(&ctx.app_root.join("prompts")),
-        "pii_dictionary": PiiDictionary::load(&ctx.app_root).map(|d| d.entries).unwrap_or_default(),
+        "pii_dictionary": pii_dictionary,
+        "pii_dictionary_error": pii_dictionary_error,
         "models_dir": ctx.model_dir.lock().unwrap().display().to_string(),
     })
 }
@@ -601,7 +606,7 @@ fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let archive = str_arg(args, "archive");
     let s = ctx.session();
     let active = ctx.active_archive.lock().unwrap().clone();
-    let target = if !archive.trim().is_empty() { archive.trim().to_string() } else { active };
+    let target = if !archive.trim().is_empty() { archive.trim().to_string() } else { active.clone() };
     let active_raw = crate::postprocess::full_transcript(&s, "raw");
     let (raw, refined, working, target_archive) = if !archive.trim().is_empty() {
         let a = archive.trim();
@@ -621,9 +626,12 @@ fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
         Ok(out) => {
             let kind = if stage == crate::llm::Stage::Protocol { "protocol" } else { "refined" };
             if !target_archive.is_empty() {
-                let _ = crate::engine::save_archive_processed(&ctx.app_root, &target_archive, kind, &out.text);
+                if let Err(e) = crate::engine::save_archive_processed(&ctx.app_root, &target_archive, kind, &out.text) {
+                    return err(&format!("Не удалось сохранить результат: {e}"));
+                }
             }
-            if stage != crate::llm::Stage::Protocol && archive.trim().is_empty() {
+            let is_active_target = target_archive.is_empty() || target_archive == active;
+            if stage != crate::llm::Stage::Protocol && is_active_target {
                 s.set_working_text(Some(out.text.clone()));
             }
             json!({ "ok": true, "text": out.text, "prompt_id": out.prompt_id, "kind": kind, "warnings": out.warnings })

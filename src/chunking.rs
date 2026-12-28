@@ -44,7 +44,11 @@ pub fn chunk_text(text: &str, max_chars: usize, overlap_chars: usize) -> Vec<Chu
         let limit = start + max_chars;
         let mut end = 0usize;
         if let Some(pos) = (start..limit).rev().find(|&i| chars[i] == '\n') {
-            end = pos + 1;
+            // Не отрезаем короткую строку-заголовок, если дальше в окне начинается
+            // длинная строка: заполняем чанк до лимита по предложениям/словам.
+            if pos + 1 >= start + max_chars / 2 {
+                end = pos + 1;
+            }
         }
         if end == 0 {
             if let Some(pos) = (start..limit.saturating_sub(1)).rev().find(|&i| {
@@ -163,5 +167,16 @@ mod tests {
         assert_eq!(max_chars(8192, 0.5), 8192);
         assert_eq!(max_chars(1000, 0.05), MIN_MAX_CHARS);
         assert_eq!(max_chars(8192, 5.0), (8192.0 * 0.9 * 2.0) as usize);
+    }
+
+    #[test]
+    fn short_heading_before_long_line_is_packed_greedily() {
+        let input = format!("Заголовок\n{}", "слово ".repeat(40));
+        let input = input.trim();
+        let chunks = chunk_text(input, 100, 10);
+        assert!(chunks.len() > 1);
+        assert!(chunks[0].body.chars().count() >= 50, "first chunk too small: {:?}", chunks[0].body);
+        let rebuilt: String = chunks.iter().map(|c| format!("{}{}", c.body, c.join_with_next)).collect();
+        assert_eq!(rebuilt, input);
     }
 }

@@ -126,12 +126,12 @@ trait LlmEngine { name, generate, unload }.
 - llm_server status: stopped | loading | ready | sleeping | error | cloud; progress 0..100; /health и /props.
 - Облачно: OpenAiCompatEngine -> curl.exe -sS --max-time 300 -X POST ... --data-binary @- <base_url>/chat/completions; тело через stdin, ответ choices[0].message.content; ошибки API возвращаются текстом.
 - llm_engine=cloud: кнопка «Загрузить LLM» скрыта, локальная модель не требуется, llm_load возвращает ok; при local кнопка и требование загрузки возвращаются.
-- postprocess::run: фаза PostProcessing, unload STT, выбор шаблона, подстановка {{transcript}}/{{glossary}}/{{date}}, вызов LLM, очистка markdown-заборов, сохранение refined/protocol; после ответа Phase::Idle.
-- Готовые шаблоны: refine («Литературная обработка текста») и protocol («Протокол встречи»); можно создавать свои .md, встроенные редактируются/сбрасываются, но не удаляются.
+- postprocess::run_stage/run_engine: атомарный захват Phase::PostProcessing (параллельные этапы и запуск записи в этот момент отклоняются), unload STT, выбор шаблона, подстановка {{transcript}}/{{glossary}}/{{date}}, стадийный вызов LLM (чанки для локального refine/PII, один вызов для cloud refine/protocol), очистка markdown-заборов, нормализация маркеров/словарь ПДн, сохранение refined/protocol атомарной записью (tmp+rename); после ответа Phase::Idle.
+- Готовые шаблоны: refine («Литературная обработка текста»), protocol («Протокол встречи») и pii («Очистка персональных данных»); можно создавать свои .md, встроенные редактируются/сбрасываются, но не удаляются.
 - Модели этапов: config.refine_model / protocol_model / pii_model; "" = как основная LLM (для PII — локальная основная), "cloud" = облачная (только refine/protocol; для PII запрещена), иначе путь к локальному GGUF. При смене модели локальный llama-server перезапускается (ensure_running сравнивает model и ctx_size).
 - Чанки: локальный refine и PII режут текст на чанки (chunking::max_chars = max(500, llm_ctx_size * llm_chunk_ratio.clamp(0.05,0.9) * 2.0)); границы — строки/предложения/слова; перекрытие llm_chunk_overlap_chars передаётся как контекст и не входит в результат; облачный refine и protocol — один вызов; max_tokens чанка = clamp(len/2*1.5+128, 256, 4096).
-- Пайплайн: 1) STT raw; 2) опционально refine (пишет .refined.txt и working_text); 3) опционально PII (читает актуальный рабочий текст, пишет .refined.txt и working_text); 4) протокол всегда читает актуальный .refined.txt/working_text (или raw, если этапов 2–3 не было), пишет .protocol.txt. working_text живёт в Session, копируется при rebuild_session, сбрасывается при clear/stop/удалении активного архива.
-- PII: промпт pii.md + системный контракт [ФИО:...]/[ФАМИЛИЯ:...]/[EMAIL:...]/[ТЕЛЕФОН:...]; Rust-проход нормализует и нумерует маркеры сквозным образом (раздельно по категориям, резервируя явные [КАТЕГОРИЯ_N]), затем детерминированно применяет pii_dictionary.json (длинные фразы раньше, регистронезависимо, по границам слов, без интерпретации $); остатки email/телефона возвращаются в warnings. PII всегда локальная; локальный сервер этапа запускается лениво через ensure_running.
+- Пайплайн: 1) STT raw; 2) опционально refine (пишет .refined.txt и working_text); 3) опционально PII (читает актуальный рабочий текст, пишет .refined.txt и working_text); 4) протокол всегда читает актуальный .refined.txt/working_text (или raw, если этапов 2–3 не было), пишет .protocol.txt. working_text живёт в Session, копируется при rebuild_session, сбрасывается при начале новой записи (не resume), clear/stop/удалении активного архива; при обработке чужого архива не меняется; ошибка записи .refined.txt/.protocol.txt возвращается как ошибка, working_text обновляется только после успешного сохранения.
+- PII: промпт pii.md + системный контракт [ФИО:...]/[ФАМИЛИЯ:...]/[EMAIL:...]/[ТЕЛЕФОН:...]; Rust-проход нормализует и нумерует маркеры сквозным образом (раздельно по категориям, резервируя явные [КАТЕГОРИЯ_N]), затем детерминированно применяет pii_dictionary.json (длинные фразы раньше, регистронезависимо, `\b` только с той стороны, где край слова — буква/цифра/`_`; без интерпретации $; маркеры [КАТЕГОРИЯ_ N] допускают пробелы вокруг `_`); остатки email/телефона ищутся вне канонических маркеров и возвращаются в warnings. PII всегда локальная; локальный сервер этапа запускается лениво через ensure_running.
 
 ### 3.9. Batch / файлы
 - UI «Файлы / Очередь»: путь, добавить, старт, отмена, очистка, список задач, прогресс, «Открыть» архив.
@@ -204,7 +204,7 @@ trait LlmEngine { name, generate, unload }.
 | Команда | Аргументы | Результат |
 |---|---|---|
 | ping | — | pong |
-| boot | — | app_root, state, config, glossary, glossary_settings, prompts, pii_dictionary, models_dir |
+| boot | — | app_root, state, config, glossary, glossary_settings, prompts, pii_dictionary, pii_dictionary_error, models_dir |
 | state | — | LiveState + llm_server |
 | dirs | — | exports_dir, models_dir, app_root |
 | devices | — | mic[], render[] |
@@ -305,7 +305,7 @@ prompts/<id>.md; переменные {{transcript}}, {{glossary}}, {{date}}. В
 
 ## 9. Тестирование и UAT
 
-- cargo test: 58 passed, 0 failed, 3 ignored (ignored — реальные STT/запись/live).
+- cargo test: 65 passed, 0 failed, 3 ignored (ignored — реальные STT/запись/live).
 - v2: phonetic_perf_under_2ms (~1.14 мс), API smoke 4 замены, UI песочница/откат; живой микрофон «один эс → 1С».
 - v3: ручные имена, сайдкары; диаризация DER spike 13.7% rec_0055, 16.9% rec_0460, 5.0% rec_0012; runtime batch 60 с — 2 спикера, 7/9 реплик.
 - v4: batch glossary_phrase + SRT; UI очередь; очередь/progress.
@@ -354,4 +354,4 @@ src/*.rs — модули из таблицы раздела 3; src/ui/index.htm
 ## 14. Краткая история среза
 
 - 2026-12-27: v2, имена слотов, диаризация live/batch, batch/SRT, cloud LLM, раздельные режимы, unsaved modal, progress, новые логотипы/иконка; коммит 53b67db; бинарник F48A...; 32 теста.
-- 2026-12-28: v5 — очистка ПДн локальной LLM (чанки, нумерованные маркеры, отдельный словарь замен), выбор модели по этапам, чанкованный локальный refine, протокол по актуальному рабочему тексту; UI-панели в «Моделях и настройках» и кнопки «Очистить ПДн»; 58 тестов.
+- 2026-12-28: v5 — очистка ПДн локальной LLM (чанки, нумерованные маркеры, отдельный словарь замен), выбор модели по этапам, чанкованный локальный refine, протокол по актуальному рабочему тексту; UI-панели в «Моделях и настройках» и кнопки «Очистить ПДн»; 65 тестов.
