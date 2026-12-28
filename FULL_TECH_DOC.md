@@ -4,7 +4,7 @@
 Платформа: Windows 10/11 x86_64  
 Каталог: D:/AI/PROTOFON  
 Логотип: D:/AI/PROTOFON/docs--PROTOFON/Protofon logo orange.png  
-Бинарник: protofon.exe; SHA-256 B297718C94F13FA5D55746183009CADB6164C5BF1F9063D0E7DD35F054AC5D6C
+Бинарник: protofon.exe; SHA-256 6B4B3834327EB002C2A3C92C0E4422151C288B806F05E25C55FE9907E6A3EC3A
 
 ## 1. Назначение и статус
 
@@ -132,6 +132,7 @@ trait LlmEngine { name, generate, unload }.
 - Облачно: OpenAiCompatEngine -> curl.exe -sS --max-time 300 -X POST ... --data-binary @- <base_url>/chat/completions; тело через stdin, ответ choices[0].message.content; ошибки API возвращаются текстом.
 - Кнопка «Загрузить LLM» всегда доступна: llm::local_stage_model выбирает локальную модель первого локального этапа (Refine → Protocol → PII); llm_load/llm_warm/prewarm/status работают через него, warm_llm останавливает STT-сервер для освобождения VRAM, run_stage останавливает STT-сервер перед локальным этапом. Если все этапы облачные — llm_load возвращает ok «Облачная LLM не требует загрузки».
 - postprocess::run_stage/run_engine: атомарный захват Phase::PostProcessing (параллельные этапы и запуск записи в этот момент отклоняются), unload STT, выбор шаблона, подстановка {{transcript}}/{{glossary}}/{{date}}, стадийный вызов LLM (чанки для локального refine/PII, один вызов для cloud refine/protocol), очистка markdown-заборов, сохранение refined/protocol атомарной записью (tmp+rename); после ответа Phase::Idle. PII-этап: LLM по чанкам возвращает только извлечённые ПДн, затем pii::redact_pii_in_original переносит маркеры на исходный текст (строки не теряются). UI «LLM-текст» и refined-вид архива парсят строки [mm:ss] Спикер: в те же карточки .seg, что raw; протокол остаётся markdown.
+- UI вкладки: «Сырой текст» (raw) → «Формализованный» (refine/.refined.txt или нормализованный raw) → «Обезличенный» (PII/.anonymized.txt) → «Протокол встречи»; в сохранённых архивах те же 4 вкладки (archive_read отдаёт raw/refined/llm/protocol). Кнопка «Обезличить» пишет .anonymized.txt и не затирает .refined.txt; повторная формализация удаляет устаревший .anonymized.txt. Имена спикеров из слотов применяются во всех трёх текстовых вкладках (сырой/формализованный/обезличенный) и в архиве. PII-этап: LLM извлекает ПДн, redact_pii_in_original сохраняет строки.
 - Готовые шаблоны: refine («Литературная обработка текста»), protocol («Протокол встречи») и pii («Очистка персональных данных»); можно создавать свои .md, встроенные редактируются/сбрасываются, но не удаляются.
 - Модели этапов: config.refine_model / protocol_model / pii_model; "" = как основная LLM (для PII — локальная основная), "cloud" = облачная (только refine/protocol; для PII запрещена), иначе путь к локальному GGUF. При смене модели локальный llama-server перезапускается (ensure_running сравнивает model и ctx_size).
 - Чанки: локальный refine и PII режут текст на чанки (chunking::max_chars = max(500, llm_ctx_size * llm_chunk_ratio.clamp(0.05,0.9) * 2.0)); границы — строки/предложения/слова; перекрытие llm_chunk_overlap_chars передаётся как контекст и не входит в результат; облачный refine и protocol — один вызов; max_tokens чанка = clamp(len/2*1.5+128, 256, 4096).
@@ -251,7 +252,7 @@ trait LlmEngine { name, generate, unload }.
 transcriptions/<name>.txt:
     [00:00:00] Спикер 1: текст
     [00:00:04] Спикер 2: текст
-Также <name>.refined.txt, <name>.protocol.txt, <name>.srt, <name>.txt.speakers.json.
+Также <name>.refined.txt (формализованный), <name>.anonymized.txt (обезличенный), <name>.protocol.txt, <name>.srt, <name>.txt.speakers.json.
 
 ### 6.2. Слоты спикеров
 {

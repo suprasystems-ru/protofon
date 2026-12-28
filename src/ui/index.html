@@ -215,14 +215,14 @@
           <span class="badge" id="currentName" title="Текущая транскрибация">—</span>
           <div class="spacer"></div>
           <div class="radio-row" id="viewToggle">
-            <button data-view="raw" class="on">Исходный текст</button>
-            <button data-view="refined">Очищенный текст</button>
-            <button data-view="llm" disabled>LLM-текст</button>
+            <button data-view="raw" class="on">Сырой текст</button>
+            <button data-view="refined">Формализованный</button>
+            <button data-view="llm" disabled>Обезличенный</button>
             <button data-view="protocol" disabled>Протокол встречи</button>
           </div>
           <button class="ghost small" id="btnRefine" disabled><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button>
           <button class="ghost small" id="btnProtocol" disabled><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button>
-          <button class="ghost small" id="btnPii" disabled><svg class="icon"><use href="#i-spark"></use></svg> Очистить ПДн</button>
+          <button class="ghost small" id="btnPii" disabled><svg class="icon"><use href="#i-spark"></use></svg> Обезличить</button>
           <button class="ghost small" id="btnReapplyGlossaryRecord" title="Переприменить фонетический глоссарий к уже записанному тексту"><svg class="icon"><use href="#i-refresh"></use></svg> Глоссарий</button>
           <button class="ghost small" id="btnExportRaw"><svg class="icon"><use href="#i-download"></use></svg> .md</button>
           <button class="ghost small" id="btnExportTxt"><svg class="icon"><use href="#i-download"></use></svg> .txt</button>
@@ -248,7 +248,7 @@
             <div class="row" style="align-items:center;"><b style="font-size:12px;">Спикеры архива:</b><div class="row" id="speakerSlotsArchive" style="gap:6px;flex-wrap:wrap;"></div><button class="ghost small" id="btnAddSpeakerArchive" title="Добавить слот спикера"><svg class="icon"><use href="#i-plus"></use></svg> слот</button></div>
             <div class="hint">Имена хранятся в сайдкаре архива и не влияют на другие транскрибации.</div>
           </div>
-          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Исходный текст</button><button data-view="refined" disabled>Очищенный текст</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchivePii"><svg class="icon"><use href="#i-spark"></use></svg> Очистить ПДн</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
+          <div class="panel"><div class="row" style="margin-bottom:6px;"><b id="archiveTitle">Транскрибация не выбрана</b></div><div class="toolbar"><div class="radio-row" id="archiveTabs"><button data-view="raw" class="on">Сырой текст</button><button data-view="refined" disabled>Формализованный</button><button data-view="llm" disabled>Обезличенный</button><button data-view="protocol" disabled>Протокол встречи</button></div><div class="spacer"></div><button class="ghost small" id="btnArchiveRefine"><svg class="icon"><use href="#i-spark"></use></svg> Формализовать текст</button><button class="ghost small" id="btnArchiveProtocol"><svg class="icon"><use href="#i-clipboard"></use></svg> Составить протокол встречи</button><button class="ghost small" id="btnArchivePii"><svg class="icon"><use href="#i-spark"></use></svg> Обезличить</button><button class="ghost small" id="btnArchiveRename" disabled><svg class="icon"><use href="#i-edit"></use></svg> Переименовать</button><button class="danger small" id="btnArchiveDelete" disabled><svg class="icon"><use href="#i-trash"></use></svg> Удалить</button><button class="ghost small" id="btnArchiveExport" disabled><svg class="icon"><use href="#i-download"></use></svg> Выгрузить</button></div></div>
           <div class="transcript pre" id="archiveDetail"><div class="empty">Выберите транскрибацию из списка.</div></div>
         </div>
       </div>
@@ -413,6 +413,7 @@
   let piiDict = [];
   let glossarySettings = {};
   let refinedText = "";
+  let anonymizedText = "";
   let protocolText = "";
   let lastErr = "";
   let catalog = [];
@@ -582,8 +583,8 @@
     const llmBtn=document.querySelector("#viewToggle button[data-view=llm]");
     const proBtn=document.querySelector("#viewToggle button[data-view=protocol]");
     if(rawBtn) rawBtn.disabled=false;
-    if(refBtn) refBtn.disabled=!segs.length;
-    if(llmBtn) llmBtn.disabled=!refinedText;
+    if(refBtn) refBtn.disabled=!segs.length && !refinedText;
+    if(llmBtn) llmBtn.disabled=!anonymizedText;
     if(proBtn) proBtn.disabled=!protocolText;
     const canProcess = idle && hasRawText();
     const r=$("#btnRefine"); if(r) r.disabled=!canProcess;
@@ -627,10 +628,18 @@
     const t=(startMs===null||startMs===undefined||startMs<0)?"—":fmtMs(startMs);
     return '<div class="seg"><div class="t">'+t+'</div><div class="spk">'+esc(speaker||"Спикер 1")+'</div><div class="txt">'+textHtml+'</div><div class="status">'+status+'</div></div>';
   }
-  function liveCardHtml(live, view){
+  function speakerNameFor(id, label, speakers){
+    const slots=speakers||[];
+    if(id){ const slot=slots.find(function(x){ return x.id===id; }); if(slot && slot.name && String(slot.name).trim()) return String(slot.name).trim(); }
+    const m=/(?:Спикер|SPEAKER[_ ]?)\s*(\d+)/i.exec(String(label||""));
+    if(m){ const sid="SPEAKER_"+String(parseInt(m[1],10)).padStart(2,"0"); const slot=slots.find(function(x){ return x.id===sid; }); if(slot && slot.name && String(slot.name).trim()) return String(slot.name).trim(); }
+    return (label && String(label).trim()) ? String(label).trim() : "Спикер 1";
+  }
+  function liveCardHtml(live, view, speakers){
     if(!live) return "";
     const liveText = view==="refined" ? esc(live.refined||live.raw||"") : esc(live.raw||"");
-    return '<div class="seg live"><div class="t">'+fmtMs(live.start_ms)+'</div><div class="spk">'+esc(live.speaker||"Спикер 1")+'</div><div class="txt">'+(liveText || '<span class="live-cursor"></span>')+'</div><div class="status">распознаётся</div></div>';
+    const spk=speakerNameFor(live.speaker_id, live.speaker, speakers);
+    return '<div class="seg live"><div class="t">'+fmtMs(live.start_ms)+'</div><div class="spk">'+esc(spk)+'</div><div class="txt">'+(liveText || '<span class="live-cursor"></span>')+'</div><div class="status">распознаётся</div></div>';
   }
   function renderSpeakerSlots(box, slots, archive){
     if(!box) return;
@@ -649,8 +658,8 @@
         const r=await call("speakers_rename",{id:inp.dataset.spId,name:inp.value,archive:archive||""});
         if(!r.ok){ toast(r.error,true); return; }
         if(archive){ archiveSpeakers=r.speakers||[]; await openArchive(archive); }
-        else if(boot&&boot.state){ boot.state.speakers=r.speakers||[]; }
-        box.dataset.sig=""; renderSpeakerPanels(); renderRecord(); toast("Имя спикера сохранено");
+        else if(boot&&boot.state){ boot.state.speakers=r.speakers||[]; if(r.old && r.name && r.old!==r.name){ const rep=function(t){ return String(t||"").split(r.old).join(r.name); }; refinedText=rep(refinedText); anonymizedText=rep(anonymizedText); protocolText=rep(protocolText); } }
+        box.dataset.sig=""; recordRenderSig=null; renderSpeakerPanels(); renderRecord(); toast("Имя спикера сохранено");
       });
     });
   }
@@ -670,52 +679,49 @@
   }
   function renderRecord(){
     const box=$("#transcript"); if(!box) return;
-    const st=boot&&boot.state; const segs=(st&&st.segments)||[];
-    if(currentView==="llm" || currentView==="protocol"){
-      const text=currentView==="llm"?refinedText:protocolText;
-      const live=(st&&st.live)||null;
-      const liveSig=(currentView==="llm"&&live)?[live.start_ms||0,live.raw||"",live.refined||"",live.speaker||""].join("\u0001"):"";
-      const sig=currentView+"|"+text+"|"+liveSig;
-      if(box.dataset.view!==currentView){ box.dataset.view=currentView; recordRenderSig=null; }
+    const st=boot&&boot.state; const segs=(st&&st.segments)||[]; const speakers=(st&&st.speakers)||[];
+    const live=(st&&st.live)||null;
+    const speakersSig=JSON.stringify(speakers);
+    if(currentView==="protocol"){
+      const text=protocolText; const sig="protocol|"+text;
+      if(box.dataset.view!=="protocol"){ box.dataset.view="protocol"; recordRenderSig=null; }
+      if(sig!==recordRenderSig){ box.className="transcript md"; box.innerHTML = text ? renderMarkdown(text) : '<div class="empty">Протокол встречи ещё не готов</div>'; recordRenderSig=sig; box.scrollTop=0; }
+      return;
+    }
+    const liveSig=live?[live.start_ms||0,live.raw||"",live.refined||"",live.speaker||"",live.speaker_id||""].join("\u0001"):"";
+    const structured = currentView==="llm" ? anonymizedText : (currentView==="refined" ? refinedText : "");
+    if(currentView==="llm" || (currentView==="refined" && structured)){
+      const view=currentView; const text=structured; const sig=view+"|"+text+"|"+liveSig+"|"+speakersSig;
+      if(box.dataset.view!==view){ box.dataset.view=view; recordRenderSig=null; }
       if(sig!==recordRenderSig){
-        if(currentView==="protocol"){
-          box.className="transcript md";
-          box.innerHTML = text ? renderMarkdown(text) : '<div class="empty">Протокол встречи ещё не готов</div>';
-        } else {
-          const parsed=parseTranscriptCards(text);
-          box.className="transcript";
-          if(!text && !live){ box.innerHTML='<div class="empty">LLM-текст ещё не готов</div>'; }
-          else {
-            let html=parsed.cards.map(function(c){ return segCardHtml(c.start_ms,c.speaker,esc(c.text),"готовая"); }).join("");
-            if(parsed.rest) html+=segCardHtml(null,"",esc(parsed.rest),"готовая");
-            html+=liveCardHtml(live,"refined");
-            box.innerHTML=html;
-          }
+        const wasRaw=recordRenderSig!==null; const prevTop=box.scrollTop; const nearBottom=!wasRaw || (box.scrollHeight-box.scrollTop-box.clientHeight)<40;
+        box.className="transcript";
+        const parsed=parseTranscriptCards(text);
+        if(!text && !live){ box.innerHTML='<div class="empty">'+(view==="llm"?"Обезличенный текст ещё не готов":"Формализованный текст ещё не готов")+'</div>'; }
+        else {
+          let html=parsed.cards.map(function(c){ return segCardHtml(c.start_ms,speakerNameFor("",c.speaker,speakers),esc(c.text),"готовая"); }).join("");
+          if(parsed.rest) html+=segCardHtml(null,"",esc(parsed.rest),"готовая");
+          html+=liveCardHtml(live, view, speakers);
+          box.innerHTML=html;
         }
         recordRenderSig=sig;
-        box.scrollTop=0;
+        box.scrollTop=nearBottom?box.scrollHeight:Math.min(prevTop,box.scrollHeight);
       }
       return;
     }
     const view=currentView==="refined"?"refined":"raw";
-    const live=(st&&st.live)||null;
-    const liveSig=live?[live.start_ms||0,live.raw||"",live.refined||"",live.speaker||""].join("\u0001"):"";
-    const sig=view+"|"+liveSig+"|"+segs.map(function(s){ return [s.start_ms,s.status||"",s.speaker||"",s.raw||"",JSON.stringify(s.replacements||[])].join("\u0001"); }).join("\u0002");
+    const sig=view+"|"+liveSig+"|"+speakersSig+"|"+segs.map(function(s){ return [s.start_ms,s.status||"",s.speaker_id||"",s.speaker||"",s.raw||"",JSON.stringify(s.replacements||[])].join("\u0001"); }).join("\u0002");
     if(box.dataset.view!==view){ box.dataset.view=view; recordRenderSig=null; }
     if(sig===recordRenderSig) return;
-    const wasRaw=recordRenderSig!==null;
-    const prevTop=box.scrollTop;
-    const nearBottom=!wasRaw || (box.scrollHeight-box.scrollTop-box.clientHeight)<40;
+    const wasRaw=recordRenderSig!==null; const prevTop=box.scrollTop; const nearBottom=!wasRaw || (box.scrollHeight-box.scrollTop-box.clientHeight)<40;
     box.className="transcript";
     if(!segs.length && !live){ box.innerHTML='<div class="empty"><svg class="icon"><use href="#i-record"></use></svg> Нажмите «Начать запись», чтобы запустить транскрибацию.<br>Речь нарезается на фрагменты, распознаётся STT и сразу попадает в ленту.</div>'; recordRenderSig=sig; box.scrollTop=0; return; }
     let html=segs.map(function(s){
       const textHtml = view==="refined" ? replacementHtml(s.raw||"", s.replacements||[], s.id) : esc(s.raw||"");
-      return '<div class="seg"><div class="t">'+fmtMs(s.start_ms)+'</div><div class="spk">'+esc(s.speaker||"Спикер 1")+'</div><div class="txt">'+textHtml+'</div><div class="status">'+(s.status==="final"?"готовая":"черновик")+'</div></div>';
+      const spk = speakerNameFor(s.speaker_id, s.speaker, speakers);
+      return '<div class="seg"><div class="t">'+fmtMs(s.start_ms)+'</div><div class="spk">'+esc(spk)+'</div><div class="txt">'+textHtml+'</div><div class="status">'+(s.status==="final"?"готовая":"черновик")+'</div></div>';
     }).join("");
-    if(live){
-      const liveText = view==="refined" ? esc(live.refined||live.raw||"") : esc(live.raw||"");
-      html += '<div class="seg live"><div class="t">'+fmtMs(live.start_ms)+'</div><div class="spk">'+esc(live.speaker||"Спикер 1")+'</div><div class="txt">'+(liveText || '<span class="live-cursor"></span>')+'</div><div class="status">распознаётся</div></div>';
-    }
+    html+=liveCardHtml(live, view, speakers);
     box.innerHTML=html;
     bindRollback(box);
     recordRenderSig=sig;
@@ -750,12 +756,12 @@
   });
   $("#btnStop").addEventListener("click", async function(){
     const r=await call("stop",{name:pendingName});
-    if(r.ok){ currentArchiveName=r.name||""; pendingName=""; if(r.appended){ refinedText=r.refined||refinedText||""; protocolText=r.protocol||protocolText||""; if(currentView==="llm" && !refinedText){ currentView="raw"; } } else { currentView="raw"; refinedText=""; protocolText=""; } recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view===currentView)); updateCurrentNameLabel(); toast(r.message||"Транскрибация сохранена в разделе «Сохранённые транскрибации»"); refreshArchives(); }
+    if(r.ok){ currentArchiveName=r.name||""; pendingName=""; if(r.appended){ const ar=await call("archive_read",{name:currentArchiveName}); if(ar && ar.ok!==false){ refinedText=ar.refined||""; anonymizedText=ar.llm||""; protocolText=ar.protocol||""; } if(currentView==="llm" && !anonymizedText){ currentView=refinedText?"refined":"raw"; } if(currentView==="refined" && !refinedText && !hasRawText()){ currentView="raw"; } } else { currentView="raw"; refinedText=""; anonymizedText=""; protocolText=""; } recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view===currentView)); updateCurrentNameLabel(); toast(r.message||"Транскрибация сохранена в разделе «Сохранённые транскрибации»"); refreshArchives(); }
     else toast(r.error,true);
     await refreshState(); renderRecord(); updateActionButtons();
   });
-  $("#btnClear").addEventListener("click", async function(){ const r=await call("clear",{}); if(r.ok){ currentArchiveName=""; pendingName=""; currentView="raw"; refinedText=""; protocolText=""; recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw")); updateCurrentNameLabel(); toast("Новая транскрибация"); } await refreshState(); renderRecord(); updateActionButtons(); });
-  function resetRecordAfterDelete(){ currentArchiveName=""; pendingName=""; currentView="raw"; refinedText=""; protocolText=""; recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw")); updateCurrentNameLabel(); updateActionButtons(); }
+  $("#btnClear").addEventListener("click", async function(){ const r=await call("clear",{}); if(r.ok){ currentArchiveName=""; pendingName=""; currentView="raw"; refinedText=""; anonymizedText=""; protocolText=""; recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw")); updateCurrentNameLabel(); toast("Новая транскрибация"); } await refreshState(); renderRecord(); updateActionButtons(); });
+  function resetRecordAfterDelete(){ currentArchiveName=""; pendingName=""; currentView="raw"; refinedText=""; anonymizedText=""; protocolText=""; recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw")); updateCurrentNameLabel(); updateActionButtons(); }
   async function discardCurrentTranscription(){ const r=await call("clear",{}); if(!r.ok){ toast(r.error,true); return; } resetRecordAfterDelete(); await refreshState(); renderRecord(); refreshArchives(); toast("Текущая транскрибация удалена"); }
   $("#btnRenameCurrent").addEventListener("click", function(){
     const st=boot&&boot.state; const phase=st?st.phase:"idle";
@@ -799,10 +805,13 @@
     const r=await call("postprocess",{prompt_id:promptId,view:"raw"});
     if(btn){ btn.disabled=false; }
     if(!r.ok){ toast(r.error,true); return; }
-    if(promptId==="protocol"){ protocolText=r.text; currentView="protocol"; } else { refinedText=r.text; currentView="llm"; }
+    if(promptId==="protocol"){ protocolText=r.text; currentView="protocol"; }
+    else if(promptId==="pii"){ anonymizedText=r.text; currentView="llm"; }
+    else { refinedText=r.text; anonymizedText=""; currentView="refined"; }
+    recordRenderSig=null;
     $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view===currentView));
     updateActionButtons(); renderRecord();
-    const baseMsg=promptId==="protocol"?"Протокол встречи готов":(promptId==="pii"?"Текст очищен от ПДн":"LLM-текст готов");
+    const baseMsg=promptId==="protocol"?"Протокол встречи готов":(promptId==="pii"?"Текст обезличен":"Формализованный текст готов");
     const warns=(r.warnings&&r.warnings.length)?(" "+r.warnings.join("; ")):"";
     toast(baseMsg+warns, !!(r.warnings&&r.warnings.length));
   }
@@ -818,11 +827,11 @@
       payload={kind:"transcript",view:"raw",archive:currentArchiveName||"",text:""};
     } else {
       let text="";
-      if(currentView==="llm") text=refinedText;
+      if(currentView==="llm") text=anonymizedText;
       else if(currentView==="protocol") text=protocolText;
-      else if(currentView==="refined") { const segs=(boot&&boot.state&&boot.state.segments)||[]; text=segs.map(function(s){ return s.refined||s.raw||""; }).filter(Boolean).join("\n"); }
+      else if(currentView==="refined") { if(refinedText) text=refinedText; else { const segs=(boot&&boot.state&&boot.state.segments)||[]; text=segs.map(function(s){ return s.refined||s.raw||""; }).filter(Boolean).join("\n"); } }
       if(!text){ toast("Нет текста для выгрузки",true); return; }
-      title=currentView==="llm"?"LLM-текст":(currentView==="refined"?"Очищенный текст (глоссарий)":"Протокол встречи");
+      title=currentView==="llm"?"Обезличенный":(currentView==="refined"?"Формализованный":"Протокол встречи");
       payload={kind:"text",view:currentView,text:text,archive:currentArchiveName||""};
     }
     await exportWithDialog(payload, format, title);
@@ -936,13 +945,13 @@
   }
   async function openArchive(name){
     const r=await call("archive_read",{name:name}); if(!r.ok){ toast(r.error,true); return; }
-    archiveName=name; archiveData={raw:r.text||"",refined:r.refined||"",protocol:r.protocol||""}; archiveView="raw";
+    archiveName=name; archiveData={raw:r.text||"",refined:r.refined||"",llm:r.llm||"",protocol:r.protocol||""}; archiveView="raw";
     const sp=await call("speakers_list",{archive:name}); archiveSpeakers=(sp&&sp.speakers)||[];
     $("#archiveTitle").textContent=displayTitle(name);
     $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw"));
     renderArchive(); updateArchiveButtons();
   }
-  function renderArchive(){ const box=$("#archiveDetail"); if(!box) return; if(!archiveData){ box.innerHTML='<div class="empty">Выберите транскрибацию из списка.</div>'; return; } const text=archiveData[archiveView]||""; if(archiveView==="protocol"){ box.className="transcript pre md"; box.innerHTML = text?renderMarkdown(text):'<div class="empty">Протокол встречи ещё не готов</div>'; } else { const parsed=parseTranscriptCards(text); if(parsed.cards.length){ box.className="transcript"; let html=parsed.cards.map(function(c){ return segCardHtml(c.start_ms,c.speaker,esc(c.text),"готовая"); }).join(""); if(parsed.rest) html+=segCardHtml(null,"",esc(parsed.rest),"готовая"); box.innerHTML=html; } else { box.className="transcript pre"; box.innerHTML = text?esc(text):'<div class="empty">'+(archiveView==="raw"?"Исходный текст отсутствует":"Очищенный текст ещё не готов")+'</div>'; } } }
+  function renderArchive(){ const box=$("#archiveDetail"); if(!box) return; if(!archiveData){ box.innerHTML='<div class="empty">Выберите транскрибацию из списка.</div>'; return; } const text=archiveData[archiveView]||""; if(archiveView==="protocol"){ box.className="transcript pre md"; box.innerHTML = text?renderMarkdown(text):'<div class="empty">Протокол встречи ещё не готов</div>'; } else { const parsed=parseTranscriptCards(text); if(parsed.cards.length){ box.className="transcript"; let html=parsed.cards.map(function(c){ return segCardHtml(c.start_ms,speakerNameFor("",c.speaker,archiveSpeakers),esc(c.text),"готовая"); }).join(""); if(parsed.rest) html+=segCardHtml(null,"",esc(parsed.rest),"готовая"); box.innerHTML=html; } else { box.className="transcript pre"; const emptyMsg=archiveView==="raw"?"Сырой текст отсутствует":(archiveView==="refined"?"Формализованный текст ещё не готов":"Обезличенный текст ещё не готов"); box.innerHTML = text?esc(text):'<div class="empty">'+emptyMsg+'</div>'; } } }
   function updateArchiveButtons(){ const has=archiveData||{}; $$("#archiveTabs button").forEach(function(b){ const v=b.dataset.view; b.disabled = v==="raw" ? !has.raw : !has[v]; }); const idle = !(boot&&boot.state&&boot.state.phase&&boot.state.phase!=="idle"); const ok=!!archiveData&&idle; if($("#btnArchiveRefine")) $("#btnArchiveRefine").disabled=!ok; if($("#btnArchiveProtocol")) $("#btnArchiveProtocol").disabled=!ok; if($("#btnArchivePii")) $("#btnArchivePii").disabled=!ok; const hasSel=!!archiveData; if($("#btnArchiveRename")) $("#btnArchiveRename").disabled=!hasSel; if($("#btnArchiveDelete")) $("#btnArchiveDelete").disabled=!hasSel; if($("#btnArchiveExport")) $("#btnArchiveExport").disabled=!archiveData || !String((archiveData||{})[archiveView]||"").trim(); }
   $$("#archiveTabs button").forEach(b => b.addEventListener("click", function(){ if(b.disabled) return; $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x===b)); archiveView=b.dataset.view; renderArchive(); updateArchiveButtons(); }));
   async function runArchiveProcess(promptId){
@@ -952,10 +961,10 @@
     if(btn){ btn.disabled=false; }
     updateArchiveButtons();
     if(!r.ok){ toast(r.error,true); return; }
-    const kind=promptId==="protocol"?"protocol":"refined"; archiveData[kind]=r.text; archiveView=kind;
+    const kind=promptId==="protocol"?"protocol":(promptId==="pii"?"llm":"refined"); archiveData[kind]=r.text; if(promptId==="refine") archiveData.llm=""; archiveView=kind;
     $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x.dataset.view===kind));
     renderArchive(); updateArchiveButtons();
-    const baseMsg=promptId==="protocol"?"Протокол встречи готов":(promptId==="pii"?"Текст очищен от ПДн":"Очищенный текст готов");
+    const baseMsg=promptId==="protocol"?"Протокол встречи готов":(promptId==="pii"?"Текст обезличен":"Формализованный текст готов");
     const warns=(r.warnings&&r.warnings.length)?(" "+r.warnings.join("; ")):"";
     toast(baseMsg+warns, !!(r.warnings&&r.warnings.length));
   }
@@ -965,7 +974,7 @@
   $("#btnArchiveExport").addEventListener("click", async function(){
     if(!archiveData){ toast("Выберите транскрибацию",true); return; }
     const text=archiveData[archiveView]||""; if(!text){ toast("Нет текста для выгрузки",true); return; }
-    const titles={raw:"Транскрибация",refined:"Очищенный текст",protocol:"Протокол встречи"};
+    const titles={raw:"Транскрибация",refined:"Формализованный",llm:"Обезличенный",protocol:"Протокол встречи"};
     const title=(archiveView==="raw"&&archiveName)?displayTitle(archiveName):titles[archiveView];
     await exportWithDialog({kind:"text",view:archiveView,text:text,archive:archiveName}, "md", title);
   });

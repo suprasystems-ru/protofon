@@ -70,15 +70,21 @@ pub fn stage_for_prompt(prompt_id: &str) -> llm::Stage {
     }
 }
 
-pub fn choose_stage_input(stage: llm::Stage, selection: Option<&str>, raw: &str, refined: Option<&str>, working: Option<&str>) -> String {
+pub fn choose_stage_input(stage: llm::Stage, selection: Option<&str>, raw: &str, formalized: Option<&str>, anonymized: Option<&str>, working: Option<&str>) -> String {
     if let Some(sel) = selection { return sel.to_string(); }
     match stage {
         llm::Stage::Refine => raw.to_string(),
-        llm::Stage::Pii | llm::Stage::Protocol => {
-            if let Some(r) = refined { r.to_string() }
+        llm::Stage::Pii => {
+            if let Some(f) = formalized { f.to_string() }
             else if let Some(w) = working { w.to_string() }
             else { raw.to_string() }
-        }
+        },
+        llm::Stage::Protocol => {
+            if let Some(a) = anonymized { a.to_string() }
+            else if let Some(f) = formalized { f.to_string() }
+            else if let Some(w) = working { w.to_string() }
+            else { raw.to_string() }
+        },
     }
 }
 
@@ -322,11 +328,12 @@ mod tests {
 
     #[test]
     fn choose_stage_input_prefers_latest_working_text() {
-        assert_eq!(choose_stage_input(llm::Stage::Refine, None, "RAW", Some("REF"), Some("WORK")), "RAW");
-        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, "RAW", Some("PII"), Some("WORK")), "PII");
-        assert_eq!(choose_stage_input(llm::Stage::Pii, None, "RAW", None, Some("WORK")), "WORK");
-        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, "RAW", None, None), "RAW");
-        assert_eq!(choose_stage_input(llm::Stage::Pii, Some("SEL"), "RAW", Some("REF"), None), "SEL");
+        assert_eq!(choose_stage_input(llm::Stage::Refine, None, "RAW", Some("REF"), Some("ANON"), Some("WORK")), "RAW");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, "RAW", Some("REF"), Some("ANON"), Some("WORK")), "ANON");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, "RAW", Some("REF"), None, Some("WORK")), "REF");
+        assert_eq!(choose_stage_input(llm::Stage::Pii, None, "RAW", None, None, Some("WORK")), "WORK");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, "RAW", None, None, None), "RAW");
+        assert_eq!(choose_stage_input(llm::Stage::Pii, Some("SEL"), "RAW", Some("REF"), Some("ANON"), None), "SEL");
     }
 
     #[test]
@@ -335,13 +342,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let raw = "RAW";
-        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, None, None), "RAW");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, None, None, None), "RAW");
         crate::engine::save_archive_processed(&root, "a.txt", "refined", "REFINE").unwrap();
         let refined = crate::engine::read_archive_processed(&root, "a.txt", "refined");
-        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, refined.as_deref(), None), "REFINE");
-        crate::engine::save_archive_processed(&root, "a.txt", "refined", "PII").unwrap();
-        let refined = crate::engine::read_archive_processed(&root, "a.txt", "refined");
-        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, refined.as_deref(), None), "PII");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, refined.as_deref(), None, None), "REFINE");
+        crate::engine::save_archive_processed(&root, "a.txt", "anonymized", "PII").unwrap();
+        let anonymized = crate::engine::read_archive_processed(&root, "a.txt", "anonymized");
+        assert_eq!(choose_stage_input(llm::Stage::Protocol, None, raw, refined.as_deref(), anonymized.as_deref(), None), "PII");
         let _ = std::fs::remove_dir_all(root);
     }
 

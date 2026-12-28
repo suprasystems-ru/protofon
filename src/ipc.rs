@@ -45,7 +45,7 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
         "stop" => stop_session(ctx, &args),
         "archives_list" => match engine::list_archives(&ctx.app_root) { Ok(items) => json!({"ok":true,"items":items.into_iter().map(|(name,modified)| json!({"name":name,"modified":modified})).collect::<Vec<_>>()}), Err(e) => err(&e) },
-        "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text,"refined":engine::read_archive_processed(&ctx.app_root,&name,"refined").unwrap_or_default(),"protocol":engine::read_archive_processed(&ctx.app_root,&name,"protocol").unwrap_or_default()}),Err(e)=>err(&e)} },
+        "archive_read" => { let name=str_arg(&args,"name"); let s=ctx.session(); match engine::read_archive(&ctx.app_root, &name){ Ok(text) => { let formalized = engine::read_archive_processed(&ctx.app_root,&name,"refined").unwrap_or_else(|| normalize_archive_raw(&s, &text)); let llm = engine::read_archive_processed(&ctx.app_root,&name,"anonymized").unwrap_or_default(); json!({"ok":true,"name":name,"text":text,"refined":formalized,"llm":llm,"protocol":engine::read_archive_processed(&ctx.app_root,&name,"protocol").unwrap_or_default()}) }, Err(e)=>err(&e) } },
         "archive_rename" => { let name=str_arg(&args,"name"); let title=str_arg(&args,"title"); match engine::rename_archive(&ctx.app_root, &name, &title) { Ok(new_name) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { *active = new_name.clone(); } drop(active); json!({"ok":true,"name":new_name,"message":"Транскрибация переименована"}) }, Err(e)=>err(&e) } },
         "archive_delete" => { let name=str_arg(&args,"name"); match engine::delete_archive(&ctx.app_root, &name) { Ok(()) => { let was_active = { let mut active=ctx.active_archive.lock().unwrap(); let hit = *active == name; if hit { active.clear(); } hit }; if was_active { ctx.session().set_working_text(None); } ok("Транскрибация удалена") }, Err(e)=>err(&e) } },
         "clear" => { let s=ctx.session(); engine::stop_recording(&s); engine::clear_session(&s); *ctx.active_archive.lock().unwrap()=String::new(); ok("Очищено") },
@@ -469,7 +469,7 @@ fn rewrite_archive_speaker(root: &std::path::Path, name: &str, old: &str, new: &
         let updated = text.replace(&from, &to);
         if updated != text { let _ = std::fs::write(path, updated); }
     }
-    for kind in ["refined", "protocol"] {
+    for kind in ["refined", "anonymized", "protocol"] {
         if let Some(text) = engine::read_archive_processed(root, name, kind) {
             let updated = text.replace(&from, &to);
             if updated != text { let _ = engine::save_archive_processed(root, name, kind, &updated); }
@@ -599,6 +599,27 @@ fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Sess
     s
 }
 
+
+fn normalize_archive_raw(session: &Arc<crate::engine::Session>, raw: &str) -> String {
+    let mut out = String::new();
+    for line in raw.lines() {
+        if !out.is_empty() { out.push('\n'); }
+        if let Some(close) = line.find("] ") {
+            let head = &line[..close + 2];
+            let rest = &line[close + 2..];
+            if let Some(colon) = rest.find(": ") {
+                let sp = &rest[..colon + 2];
+                let text = &rest[colon + 2..];
+                let n = session.normalize_text(text);
+                out.push_str(head); out.push_str(sp); out.push_str(&n.text);
+                continue;
+            }
+        }
+        let n = session.normalize_text(line);
+        out.push_str(&n.text);
+    }
+    out
+}
 fn stop_session(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let s = ctx.session();
     engine::stop_recording(&s);
@@ -630,9 +651,11 @@ fn stop_session(ctx: &Arc<Ctx>, args: &Value) -> Value {
         };
         let _ = s.speaker_book_snapshot().save_archive(&path);
         let _ = engine::append_archive_processed(&ctx.app_root, &active, "refined", &new_text);
+        let _ = engine::append_archive_processed(&ctx.app_root, &active, "anonymized", &new_text);
         let refined = engine::read_archive_processed(&ctx.app_root, &active, "refined").unwrap_or_default();
+        let anonymized = engine::read_archive_processed(&ctx.app_root, &active, "anonymized").unwrap_or_default();
         let protocol = engine::read_archive_processed(&ctx.app_root, &active, "protocol").unwrap_or_default();
-        return json!({"ok":true,"message":"Дозапись добавлена в конец транскрибации","name":active,"appended":true,"refined":refined,"protocol":protocol});
+        return json!({"ok":true,"message":"Дозапись добавлена в конец транскрибации","name":active,"appended":true,"refined":refined,"anonymized":anonymized,"protocol":protocol});
     }
     let mut title = str_arg(args, "name");
     if title.trim().is_empty() { title = str_arg(args, "title"); }
@@ -655,26 +678,31 @@ fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let active = ctx.active_archive.lock().unwrap().clone();
     let target = if !archive.trim().is_empty() { archive.trim().to_string() } else { active.clone() };
     let active_raw = crate::postprocess::full_transcript(&s, "raw");
-    let (raw, refined, working, target_archive) = if !archive.trim().is_empty() {
+    let (raw, refined, anonymized, working, target_archive) = if !archive.trim().is_empty() {
         let a = archive.trim();
         let raw = match crate::engine::read_archive(&ctx.app_root, a) { Ok(t) => t, Err(e) => return err(&e) };
         let refined = crate::engine::read_archive_processed(&ctx.app_root, a, "refined");
-        (raw, refined, None, a.to_string())
+        let anonymized = crate::engine::read_archive_processed(&ctx.app_root, a, "anonymized");
+        (raw, refined, anonymized, None, a.to_string())
     } else if !target.is_empty() {
         let raw = match crate::engine::read_archive(&ctx.app_root, &target) { Ok(t) => t, Err(e) => return err(&e) };
         let refined = crate::engine::read_archive_processed(&ctx.app_root, &target, "refined");
-        (raw, refined, None, target)
+        let anonymized = crate::engine::read_archive_processed(&ctx.app_root, &target, "anonymized");
+        (raw, refined, anonymized, None, target)
     } else {
-        (active_raw, None, s.working_text_snapshot(), String::new())
+        (active_raw, None, None, s.working_text_snapshot(), String::new())
     };
-    let input = crate::postprocess::choose_stage_input(stage, selection.as_deref(), &raw, refined.as_deref(), working.as_deref());
+    let input = crate::postprocess::choose_stage_input(stage, selection.as_deref(), &raw, refined.as_deref(), anonymized.as_deref(), working.as_deref());
     if input.trim().is_empty() { return err("Нет текста для обработки"); }
     match crate::postprocess::run_stage(&s, &id, &input) {
         Ok(out) => {
-            let kind = if stage == crate::llm::Stage::Protocol { "protocol" } else { "refined" };
+            let kind = match stage { crate::llm::Stage::Protocol => "protocol", crate::llm::Stage::Pii => "anonymized", crate::llm::Stage::Refine => "refined" };
             if !target_archive.is_empty() {
                 if let Err(e) = crate::engine::save_archive_processed(&ctx.app_root, &target_archive, kind, &out.text) {
                     return err(&format!("Не удалось сохранить результат: {e}"));
+                }
+                if stage == crate::llm::Stage::Refine {
+                    let _ = crate::engine::remove_archive_processed(&ctx.app_root, &target_archive, "anonymized");
                 }
             }
             let is_active_target = target_archive.is_empty() || target_archive == active;

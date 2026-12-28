@@ -339,6 +339,14 @@ pub fn append_archive_processed(root: &std::path::Path, name: &str, kind: &str, 
     Ok(())
 }
 
+/// Удаляет обработанный файл этапа (например, устаревший обезличенный после новой формализации).
+pub fn remove_archive_processed(root: &std::path::Path, name: &str, kind: &str) -> Result<(), String> {
+    let name = archive_name(name)?;
+    let base = name.strip_suffix(".txt").unwrap_or(name);
+    let path = archive_dir(root).join(format!("{base}.{kind}.txt"));
+    match std::fs::remove_file(&path) { Ok(()) => Ok(()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e.to_string()) }
+}
+
 /// Переименовывает архив вместе с файлами refined/protocol. Возвращает новое имя файла.
 pub fn rename_archive(root: &std::path::Path, old_name: &str, new_title: &str) -> Result<String, String> {
     let old_name = archive_name(old_name)?.to_string();
@@ -356,7 +364,7 @@ pub fn rename_archive(root: &std::path::Path, old_name: &str, new_title: &str) -
     let raw_to = dir.join(&new_name);
     std::fs::rename(&raw_from, &raw_to).map_err(|e| format!("Не удалось переименовать транскрибацию: {e}"))?;
     moved.push((raw_from, raw_to));
-    for kind in ["refined", "protocol"] {
+    for kind in ["refined", "anonymized", "protocol"] {
         let from = dir.join(format!("{base_old}.{kind}.txt"));
         let to = dir.join(format!("{base_new}.{kind}.txt"));
         if from.exists() {
@@ -391,7 +399,7 @@ pub fn delete_archive(root: &std::path::Path, name: &str) -> Result<(), String> 
     if !raw.is_file() { return Err("Транскрибация не найдена".into()); }
     let base = name.strip_suffix(".txt").unwrap_or(&name);
     let mut removed = 0usize;
-    for p in [raw, dir.join(format!("{base}.refined.txt")), dir.join(format!("{base}.protocol.txt")), dir.join(format!("{name}.speakers.json"))] {
+    for p in [raw, dir.join(format!("{base}.refined.txt")), dir.join(format!("{base}.anonymized.txt")), dir.join(format!("{base}.protocol.txt")), dir.join(format!("{name}.speakers.json"))] {
         match std::fs::remove_file(&p) { Ok(()) => removed += 1, Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}, Err(e) => return Err(format!("Не удалось удалить {}: {e}", p.display())) }
     }
     if removed == 0 { return Err("Транскрибация не найдена".into()); }
