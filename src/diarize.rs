@@ -177,6 +177,11 @@ fn short_path(p: &Path) -> String { p.to_string_lossy().to_string() }
 /// Переразмечает уже готовые live-сегменты: одиночные спикеры получают метку,
 /// смешанные режутся по границам диаризации и перераспознаются.
 pub fn refine_session(session: &Arc<crate::engine::Session>, wav: &Path) -> Result<usize, String> {
+    refine_session_range(session, wav, 0, 0)
+}
+
+/// Диаризация только новых сегментов (начиная с `from_index`) с тайм-оффсетом новой записи.
+pub fn refine_session_range(session: &Arc<crate::engine::Session>, wav: &Path, from_index: usize, offset_ms: u64) -> Result<usize, String> {
     let d = Diarizer::from_config(&session.cfg, &session.model_dir).ok_or("Диаризация недоступна: нет sherpa CLI или моделей спикеров")?;
     let ds = d.diarize(wav)?;
     let samples = crate::stt::read_wav_samples(wav)?;
@@ -184,8 +189,11 @@ pub fn refine_session(session: &Arc<crate::engine::Session>, wav: &Path) -> Resu
     let old_segs = session.segments.lock().unwrap().clone();
     let mut out: Vec<crate::engine::Segment> = Vec::new();
     let hotwords = session.term_strings();
-    for old in old_segs {
-        let overlaps: Vec<&DiarSegment> = ds.iter().filter(|d| d.end_ms > old.start_ms && d.start_ms < old.end_ms).collect();
+    for (idx, old) in old_segs.into_iter().enumerate() {
+        if idx < from_index { out.push(old); continue; }
+        let rel_start = old.start_ms.saturating_sub(offset_ms);
+        let rel_end = old.end_ms.saturating_sub(offset_ms);
+        let overlaps: Vec<&DiarSegment> = ds.iter().filter(|d| d.end_ms > rel_start && d.start_ms < rel_end).collect();
         if overlaps.is_empty() {
             out.push(old);
             continue;
@@ -200,10 +208,10 @@ pub fn refine_session(session: &Arc<crate::engine::Session>, wav: &Path) -> Resu
             continue;
         }
         // Смешанный фрагмент: режем на непересекающиеся интервалы по границам диаризации.
-        let mut cuts = vec![old.start_ms, old.end_ms];
+        let mut cuts = vec![rel_start, rel_end];
         for d in overlaps.iter() {
-            if d.start_ms > old.start_ms && d.start_ms < old.end_ms { cuts.push(d.start_ms); }
-            if d.end_ms > old.start_ms && d.end_ms < old.end_ms { cuts.push(d.end_ms); }
+            if d.start_ms > rel_start && d.start_ms < rel_end { cuts.push(d.start_ms); }
+            if d.end_ms > rel_start && d.end_ms < rel_end { cuts.push(d.end_ms); }
         }
         cuts.sort_unstable(); cuts.dedup();
         let mut intervals: Vec<(u64, u64, usize)> = Vec::new();
@@ -239,7 +247,7 @@ pub fn refine_session(session: &Arc<crate::engine::Session>, wav: &Path) -> Resu
                 let n = session.normalize_text(&raw);
                 let id = session.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let sid = speaker_id(spk);
-                produced.push(crate::engine::Segment { id, start_ms: a, end_ms: b, raw, refined: n.text, replacements: n.replacements, status: "final".into(), speaker: book.display(&sid), speaker_id: sid });
+                produced.push(crate::engine::Segment { id, start_ms: a + offset_ms, end_ms: b + offset_ms, raw, refined: n.text, replacements: n.replacements, status: "final".into(), speaker: book.display(&sid), speaker_id: sid });
             }
         }
         if produced.is_empty() { out.push(old); } else { out.extend(produced); }

@@ -233,9 +233,150 @@ pub fn postprocess_pii_output(text: &str, dict: &PiiDictionary) -> (String, Vec<
     (replaced, warnings)
 }
 
+/// Извлекает найденные ПДн из ответа LLM: маркеры `[КАТЕГОРИЯ: значение]` и строки `КАТЕГОРИЯ: значение`.
+pub fn extract_pii_from_llm(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut add = |cat: &str, raw: &str| {
+        let cat = cat.trim().to_uppercase();
+        if !matches!(cat.as_str(), "ФИО" | "ФАМИЛИЯ" | "EMAIL" | "ТЕЛЕФОН") { return; }
+        let v = clean_pii_value(&cat, raw);
+        if v.chars().count() < 2 { return; }
+        if !out.iter().any(|(c, x)| c == &cat && x.eq_ignore_ascii_case(&v)) { out.push((cat, v)); }
+    };
+    if let Ok(re) = regex::Regex::new(r"(?i)\[\s*(ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)\s*:\s*([^\]\r\n]+?)\s*\]") {
+        for caps in re.captures_iter(text) { add(&caps[1], &caps[2]); }
+    }
+    if let Ok(re) = regex::Regex::new(r"(?im)^\s*(?:[-*•]\s*)?(ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)\s*:\s*(.+?)\s*$") {
+        for caps in re.captures_iter(text) { add(&caps[1], &caps[2]); }
+    }
+    out
+}
+
+fn clean_pii_value(cat: &str, raw: &str) -> String {
+    let mut v = raw.trim().trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '(' | ')' | '[' | ']')).to_string();
+    let low = v.to_lowercase();
+    let prefixes: &[&str] = match cat {
+        "EMAIL" => &["e-mail", "email", "электронная почта", "почта"],
+        "ТЕЛЕФОН" => &["телефонный номер", "номер телефона", "телефон", "тел."],
+        "ФИО" => &["фио", "имя"],
+        _ => &["фамилия"],
+    };
+    for p in prefixes {
+        if low.starts_with(p) && v.len() >= p.len() {
+            let rest = &v[p.len()..];
+            if rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == ':' || c == '-') {
+                v = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '-').to_string();
+                break;
+            }
+        }
+    }
+    v.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':' | '!' | '?')).to_string()
+}
+
+fn is_inside_marker(ranges: &[(usize, usize)], s: usize, e: usize) -> bool {
+    ranges.iter().any(|&(a, b)| s < b && e > a)
+}
+
+fn push_candidate(cands: &mut Vec<(usize, usize, String, String)>, original: &str, markers: &[(usize, usize)], s: usize, e: usize, cat: &str) {
+    if s >= e || e > original.len() || !original.is_char_boundary(s) || !original.is_char_boundary(e) { return; }
+    if is_inside_marker(markers, s, e) { return; }
+    let raw = &original[s..e];
+    let trimmed = raw.trim();
+    if trimmed.is_empty() { return; }
+    let start_off = raw.len() - raw.trim_start().len();
+    let end_trim = trimmed.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':' | '!' | '?')).len();
+    let a = s + start_off;
+    let b = s + start_off + end_trim;
+    if b <= a || is_inside_marker(markers, a, b) { return; }
+    let val = original[a..b].trim().to_string();
+    if val.chars().count() < 2 { return; }
+    cands.push((a, b, cat.to_string(), val));
+}
+
+/// Детерминированно переносит найденные ПДн на исходный текст: все строки и текст сохраняются,
+/// заменяются только найденные значения (LLM-значения + регулярки телефона/email/произнесённого email).
+pub fn redact_pii_in_original(original: &str, extracted: &[(String, String)], dict: &PiiDictionary) -> (String, Vec<String>) {
+    let marker_re = regex::Regex::new(r"(?i)\[\s*(?:ФИО|ФАМИЛИЯ|EMAIL|ТЕЛЕФОН)\s*(?:_\s*\d+|:\s*[^\]\r\n]+?)\s*\]").expect("marker range regex");
+    let markers: Vec<(usize, usize)> = marker_re.find_iter(original).map(|m| (m.start(), m.end())).collect();
+    let mut cands: Vec<(usize, usize, String, String)> = Vec::new();
+    for (cat, value) in extracted {
+        let v = clean_pii_value(cat, value);
+        if v.chars().count() < 2 { continue; }
+        if let Ok(re) = regex::Regex::new(&format!("(?i){}", regex::escape(&v))) {
+            for m in re.find_iter(original) { push_candidate(&mut cands, original, &markers, m.start(), m.end(), cat); }
+        }
+    }
+    if let Ok(re) = regex::Regex::new(r"\+?\d[\d\s()\-]{8,}\d") {
+        for m in re.find_iter(original) {
+            let digits = m.as_str().chars().filter(|c| c.is_ascii_digit()).count();
+            if (10..=11).contains(&digits) { push_candidate(&mut cands, original, &markers, m.start(), m.end(), "ТЕЛЕФОН"); }
+        }
+    }
+    if let Ok(re) = regex::Regex::new(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}") {
+        for m in re.find_iter(original) { push_candidate(&mut cands, original, &markers, m.start(), m.end(), "EMAIL"); }
+    }
+    if let Ok(re) = regex::Regex::new(r"(?i)[A-Za-zА-Яа-яЁё0-9._%+\-]+(?:\s+(?:точка|dot|собака|at)\s+[A-Za-zА-Яа-яЁё0-9._%+\-]+){2,}") {
+        for m in re.find_iter(original) {
+            let low = m.as_str().to_lowercase();
+            let has_at = low.contains("собака") || low.contains(" at ") || low.contains('@');
+            let has_dot = low.contains("точка") || low.contains(" dot ");
+            if has_at && has_dot { push_candidate(&mut cands, original, &markers, m.start(), m.end(), "EMAIL"); }
+        }
+    }
+    cands.sort_by(|a, b| (b.1 - b.0).cmp(&(a.1 - a.0)).then_with(|| a.0.cmp(&b.0)));
+    let mut selected: Vec<(usize, usize, String, String)> = Vec::new();
+    for c in cands {
+        if selected.iter().any(|x| c.0 < x.1 && c.1 > x.0) { continue; }
+        selected.push(c);
+    }
+    selected.sort_by_key(|x| x.0);
+    let mut out = String::with_capacity(original.len() + 64);
+    let mut cursor = 0usize;
+    for (a, b, cat, val) in selected {
+        if a < cursor { continue; }
+        out.push_str(&original[cursor..a]);
+        out.push('[');
+        out.push_str(&cat);
+        out.push(':');
+        out.push_str(&val);
+        out.push(']');
+        cursor = b;
+    }
+    out.push_str(&original[cursor..]);
+    let normalized = normalize_markers(&out);
+    let replaced = apply_dictionary(&normalized, dict);
+    let warnings = remaining_sensitive_warnings(&replaced);
+    (replaced, warnings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_pii_from_llm_reads_markers_and_list_lines() {
+        let text = "[ФИО: Иван Иванов]\n[ТЕЛЕФОН: +7 978 255-34-71]\nEMAIL: ivanov@mail.ru";
+        let items = extract_pii_from_llm(text);
+        assert!(items.iter().any(|(c, v)| c == "ФИО" && v == "Иван Иванов"), "{items:?}");
+        assert!(items.iter().any(|(c, v)| c == "ТЕЛЕФОН" && v.contains("978")), "{items:?}");
+        assert!(items.iter().any(|(c, v)| c == "EMAIL" && v == "ivanov@mail.ru"), "{items:?}");
+    }
+
+    #[test]
+    fn redact_pii_preserves_all_lines_and_only_replaces_pii() {
+        let original = "[00:01] Спикер 1: Так, ну что, записываем дальше?\n[00:10] Спикер 1: Иван Иванов.\n[00:13] Спикер 1: номер телефона: +7 978 255-34-71.\n[00:21] Спикер 1: и email Иванов точка а собака mail точка ру.\n[00:39] Спикер 1: обычный текст без ПДн.";
+        let extracted = vec![("ФИО".to_string(), "Иван Иванов".to_string())];
+        let (out, warns) = redact_pii_in_original(original, &extracted, &PiiDictionary::default());
+        eprintln!("REDACTED:\n{out}");
+        assert_eq!(out.lines().count(), original.lines().count());
+        assert!(out.contains("Так, ну что, записываем дальше?"));
+        assert!(out.contains("обычный текст без ПДн"));
+        assert!(out.contains("[ФИО_1]"), "{out}");
+        assert!(out.contains("[ТЕЛЕФОН_1]"), "{out}");
+        assert!(out.contains("[EMAIL_1]"), "{out}");
+        assert!(!out.contains("+7 978 255-34-71"));
+        assert!(warns.is_empty(), "{warns:?}");
+    }
 
     #[test]
     fn marker_tags_are_numbered_consistently_and_by_category() {

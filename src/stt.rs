@@ -134,12 +134,16 @@ fn free_port() -> Result<u16, String> {
 /// Запускает один постоянный сервер sherpa-onnx (модель загружается один раз).
 impl SherpaEngine {
     fn ensure_server(&self) -> Result<u16, String> {
+        self.ensure_server_with_progress(None)
+    }
+
+    fn ensure_server_with_progress(&self, progress: Option<&std::sync::atomic::AtomicU8>) -> Result<u16, String> {
         let (stage, args) = self.prepare()?;
         let key = format!("{}|{}|{}|{}", self.exe.display(), stage.display(), args.join(" "), self.provider);
         let mut guard = WS_SERVER.lock().map_err(|_| "Блокировка STT недоступна".to_string())?;
         if let Some(st) = guard.as_mut() {
             let alive = st.child.try_wait().ok().flatten().is_none();
-            if alive && st.key == key { return Ok(st.port); }
+            if alive && st.key == key { if let Some(p) = progress { p.store(95, std::sync::atomic::Ordering::SeqCst); } return Ok(st.port); }
             let _ = st.child.kill();
             let _ = st.child.wait();
         }
@@ -157,6 +161,7 @@ impl SherpaEngine {
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| format!("Не удалось запустить STT сервер: {e}"))?;
         let start = Instant::now();
+        let expected_secs = if self.provider == "cuda" { 20.0f32 } else { 6.0f32 };
         loop {
             if let Ok(Some(status)) = child.try_wait() { return Err(format!("STT сервер завершился при запуске: {status}")); }
             if let Ok(addr) = format!("127.0.0.1:{port}").parse() {
@@ -167,8 +172,14 @@ impl SherpaEngine {
                 let _ = child.wait();
                 return Err("STT сервер не запустился за 60 секунд".into());
             }
+            if let Some(p) = progress {
+                let frac = (start.elapsed().as_secs_f32() / expected_secs).min(1.0);
+                let pct = 40.0 + frac * 55.0;
+                p.store(pct.min(95.0) as u8, std::sync::atomic::Ordering::SeqCst);
+            }
             std::thread::sleep(Duration::from_millis(200));
         }
+        if let Some(p) = progress { p.store(95, std::sync::atomic::Ordering::SeqCst); }
         *guard = Some(ServerState { child, port, key, exe: self.exe.clone() });
         Ok(port)
     }
@@ -179,6 +190,13 @@ pub fn preload(cfg: &crate::config::Config, models_dir: &Path) -> Result<(), Str
     if cfg.stt_engine == "cloud" { return Ok(()); }
     let e = SherpaEngine::from_config(cfg, models_dir).ok_or_else(|| "Модель STT не найдена".to_string())?;
     e.ensure_server().map(|_| ())
+}
+
+/// Прогрев STT с обновлением прогресса (40..95%) во время загрузки модели.
+pub fn preload_with_progress(cfg: &crate::config::Config, models_dir: &Path, progress: &std::sync::atomic::AtomicU8) -> Result<(), String> {
+    if cfg.stt_engine == "cloud" { return Ok(()); }
+    let e = SherpaEngine::from_config(cfg, models_dir).ok_or_else(|| "Модель STT не найдена".to_string())?;
+    e.ensure_server_with_progress(Some(progress)).map(|_| ())
 }
 
 /// Останавливает фоновый STT-сервер (при сбросе STT и выходе).

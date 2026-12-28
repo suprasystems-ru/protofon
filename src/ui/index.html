@@ -139,6 +139,8 @@
   .help:hover{border-color:var(--accent-amber);color:var(--accent-amber);}
 #llmModeBox input:disabled, #llmInferenceToggle button:disabled, #sttInferenceToggle button:disabled{opacity:.35;cursor:not-allowed;}
 .seg.live .txt{min-height:16px;}
+.btn-spinner{display:inline-block;width:11px;height:11px;margin-right:6px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-1px;animation:btnSpin .7s linear infinite;}
+@keyframes btnSpin{to{transform:rotate(360deg)}}
 .seg.live .live-cursor{display:inline-block;width:2px;height:14px;background:#59c3ff;opacity:.55;vertical-align:middle;animation:liveBlink 1s steps(2,start) infinite;}
 @keyframes liveBlink{to{visibility:hidden}}
 </style>
@@ -540,7 +542,7 @@
       } else if(p==="paused"){
         b.innerHTML='<svg class="icon"><use href="#i-play"></use></svg> Продолжить';
       } else {
-        b.innerHTML='<svg class="icon"><use href="#i-play"></use></svg> Начать запись';
+        b.innerHTML='<svg class="icon"><use href="#i-play"></use></svg> '+(hasRawText()?'Дозаписать':'Начать запись');
       }
       b.disabled = p==="postprocessing";
     }
@@ -551,9 +553,24 @@
   }
   function updateHeaderButtons(st){
     if(!st) return;
-    const sttBtn=$("#btnLoadStt"); if(sttBtn){ sttBtn.disabled=!!st.stt_loading; sttBtn.textContent = st.stt_loading ? ("Загрузка STT… " + (st.stt_progress||0) + "%") : (st.stt_loaded ? "Сбросить STT" : "Загрузить STT"); }
-    const llmBtn=$("#btnLoadLlm"); const ls=st.llm_server&&st.llm_server.state; if(llmBtn){ llmBtn.style.display=""; llmBtn.disabled = ls==="loading"; const lp=(st.llm_server&&st.llm_server.progress)||0; llmBtn.textContent = ls==="loading" ? ("Загрузка LLM… " + lp + "%") : ((ls==="ready"||ls==="sleeping") ? "Сбросить LLM" : "Загрузить LLM"); llmBtn.title = (st.llm_server&&st.llm_server.detail)||""; }
+    const sttBtn=$("#btnLoadStt"); if(sttBtn){ setLoadingButton(sttBtn, !!st.stt_loading, "Загрузка STT… " + (st.stt_progress||0) + "%", st.stt_loaded ? "Сбросить STT" : "Загрузить STT"); }
+    const llmBtn=$("#btnLoadLlm"); const ls=st.llm_server&&st.llm_server.state; if(llmBtn){ llmBtn.style.display=""; const lp=(st.llm_server&&st.llm_server.progress)||0; setLoadingButton(llmBtn, ls==="loading", "Загрузка LLM… " + lp + "%", (ls==="ready"||ls==="sleeping") ? "Сбросить LLM" : "Загрузить LLM"); llmBtn.title = (st.llm_server&&st.llm_server.detail)||""; }
     const sb=$("#sbLlm"); if(sb) sb.textContent = (({cloud:"облачная",stopped:"не загружена",loading:"загружается",ready:"готова",sleeping:"в памяти (сон)"})[ls]||ls||"не загружена");
+  }
+  function setLoadingButton(btn, loading, loadingText, normalText){
+    if(!btn) return;
+    if(loading){
+      let label=btn.querySelector(".btn-label");
+      if(!btn.querySelector(".btn-spinner")){
+        btn.innerHTML='<span class="btn-spinner"></span><span class="btn-label"></span>';
+        label=btn.querySelector(".btn-label");
+      }
+      if(label && label.textContent!==loadingText) label.textContent=loadingText;
+      btn.disabled=true;
+    } else {
+      btn.disabled=false;
+      if(btn.textContent!==normalText) btn.textContent=normalText;
+    }
   }
   function hasRawText(){ const st=boot&&boot.state; return !!(st && st.segments && st.segments.length); }
   function updateActionButtons(){
@@ -597,6 +614,24 @@
     });
   }
   function speakerDefault(id){ const m=/SPEAKER_(\d+)/.exec(String(id||"")); return "Спикер "+(m?parseInt(m[1],10):1); }
+  function parseTranscriptCards(text){
+    const cards=[]; const rest=[];
+    String(text||"").split(/\r?\n/).forEach(function(line){
+      const m=/^\[(\d{2}):(\d{2})\]\s*(.+?):\s?(.*)$/.exec(line);
+      if(m){ cards.push({start_ms:(parseInt(m[1],10)*60+parseInt(m[2],10))*1000, speaker:m[3].trim(), text:m[4]}); }
+      else if(line.trim()){ rest.push(line); }
+    });
+    return {cards:cards, rest:rest.join("\n")};
+  }
+  function segCardHtml(startMs, speaker, textHtml, status){
+    const t=(startMs===null||startMs===undefined||startMs<0)?"—":fmtMs(startMs);
+    return '<div class="seg"><div class="t">'+t+'</div><div class="spk">'+esc(speaker||"Спикер 1")+'</div><div class="txt">'+textHtml+'</div><div class="status">'+status+'</div></div>';
+  }
+  function liveCardHtml(live, view){
+    if(!live) return "";
+    const liveText = view==="refined" ? esc(live.refined||live.raw||"") : esc(live.raw||"");
+    return '<div class="seg live"><div class="t">'+fmtMs(live.start_ms)+'</div><div class="spk">'+esc(live.speaker||"Спикер 1")+'</div><div class="txt">'+(liveText || '<span class="live-cursor"></span>')+'</div><div class="status">распознаётся</div></div>';
+  }
   function renderSpeakerSlots(box, slots, archive){
     if(!box) return;
     const sig=(archive||"")+"|"+JSON.stringify(slots||[]);
@@ -638,15 +673,24 @@
     const st=boot&&boot.state; const segs=(st&&st.segments)||[];
     if(currentView==="llm" || currentView==="protocol"){
       const text=currentView==="llm"?refinedText:protocolText;
-      const sig=currentView+"|"+text;
+      const live=(st&&st.live)||null;
+      const liveSig=(currentView==="llm"&&live)?[live.start_ms||0,live.raw||"",live.refined||"",live.speaker||""].join("\u0001"):"";
+      const sig=currentView+"|"+text+"|"+liveSig;
       if(box.dataset.view!==currentView){ box.dataset.view=currentView; recordRenderSig=null; }
       if(sig!==recordRenderSig){
         if(currentView==="protocol"){
           box.className="transcript md";
           box.innerHTML = text ? renderMarkdown(text) : '<div class="empty">Протокол встречи ещё не готов</div>';
         } else {
-          box.className="transcript pre";
-          box.innerHTML = text ? esc(text) : '<div class="empty">LLM-текст ещё не готов</div>';
+          const parsed=parseTranscriptCards(text);
+          box.className="transcript";
+          if(!text && !live){ box.innerHTML='<div class="empty">LLM-текст ещё не готов</div>'; }
+          else {
+            let html=parsed.cards.map(function(c){ return segCardHtml(c.start_ms,c.speaker,esc(c.text),"готовая"); }).join("");
+            if(parsed.rest) html+=segCardHtml(null,"",esc(parsed.rest),"готовая");
+            html+=liveCardHtml(live,"refined");
+            box.innerHTML=html;
+          }
         }
         recordRenderSig=sig;
         box.scrollTop=0;
@@ -694,19 +738,19 @@
   }
   async function refreshState(){ const r=await call("state",{}); if(r && r.ok!==false) applyState(r); }
   setInterval(refreshState, 1000);
-  setInterval(function(){ const ph=boot&&boot.state&&boot.state.phase; if(ph==="recording"||ph==="postprocessing") refreshState(); }, 250);
+  setInterval(function(){ const st=boot&&boot.state; const ph=st&&st.phase; const busyLoad=!!(st&&(st.stt_loading||(st.llm_server&&st.llm_server.state==="loading"))); if(ph==="recording"||ph==="postprocessing"||busyLoad) refreshState(); }, 250);
   $$("#viewToggle button").forEach(b => b.addEventListener("click", function(){ if(b.disabled) return; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x===b)); currentView=b.dataset.view; renderRecord(); }));
   async function saveAudioQuick(){ const r=await call("save_config",{audio_source:$("#audioSource").value,input_device:$("#inputDevice").value,chunk_ms:parseInt($("#chunkMs").value||"8000",10),overlap_ms:parseInt($("#overlapMs").value||"800",10)}); return r; }
   $("#btnStart").addEventListener("click", async function(){
     const st=boot&&boot.state; const phase=st?st.phase:"idle"; let r;
     if(phase==="recording"){ r=await call("pause",{}); if(r.ok) toast(r.message||"Пауза"); else toast(r.error,true); }
     else if(phase==="paused"){ r=await call("resume",{}); if(r.ok) toast(r.message||"Запись продолжена"); else toast(r.error,true); }
-    else { await saveAudioQuick(); r=await call("start",{}); if(r.ok) toast(r.message||"Запись начата"); else toast(r.error,true); }
+    else { await saveAudioQuick(); const append=hasRawText(); if(append && currentView==="protocol"){ currentView="raw"; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw")); renderRecord(); } r=await call("start",{}); if(r.ok) toast(r.message||(append?"Дозапись начата":"Запись начата")); else toast(r.error,true); }
     refreshState();
   });
   $("#btnStop").addEventListener("click", async function(){
     const r=await call("stop",{name:pendingName});
-    if(r.ok){ currentArchiveName=r.name||""; pendingName=""; currentView="raw"; refinedText=""; protocolText=""; recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw")); updateCurrentNameLabel(); toast(r.message||"Транскрибация сохранена в разделе «Сохранённые транскрибации»"); refreshArchives(); }
+    if(r.ok){ currentArchiveName=r.name||""; pendingName=""; if(r.appended){ refinedText=r.refined||refinedText||""; protocolText=r.protocol||protocolText||""; if(currentView==="llm" && !refinedText){ currentView="raw"; } } else { currentView="raw"; refinedText=""; protocolText=""; } recordRenderSig=null; $$("#viewToggle button").forEach(x=>x.classList.toggle("on",x.dataset.view===currentView)); updateCurrentNameLabel(); toast(r.message||"Транскрибация сохранена в разделе «Сохранённые транскрибации»"); refreshArchives(); }
     else toast(r.error,true);
     await refreshState(); renderRecord(); updateActionButtons();
   });
@@ -898,7 +942,7 @@
     $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x.dataset.view==="raw"));
     renderArchive(); updateArchiveButtons();
   }
-  function renderArchive(){ const box=$("#archiveDetail"); if(!box) return; if(!archiveData){ box.innerHTML='<div class="empty">Выберите транскрибацию из списка.</div>'; return; } const text=archiveData[archiveView]||""; if(archiveView==="protocol"){ box.className="transcript pre md"; box.innerHTML = text?renderMarkdown(text):'<div class="empty">Протокол встречи ещё не готов</div>'; } else { box.className="transcript pre"; box.innerHTML = text?esc(text):'<div class="empty">'+(archiveView==="raw"?"Исходный текст отсутствует":"Очищенный текст ещё не готов")+'</div>'; } }
+  function renderArchive(){ const box=$("#archiveDetail"); if(!box) return; if(!archiveData){ box.innerHTML='<div class="empty">Выберите транскрибацию из списка.</div>'; return; } const text=archiveData[archiveView]||""; if(archiveView==="protocol"){ box.className="transcript pre md"; box.innerHTML = text?renderMarkdown(text):'<div class="empty">Протокол встречи ещё не готов</div>'; } else { const parsed=parseTranscriptCards(text); if(parsed.cards.length){ box.className="transcript"; let html=parsed.cards.map(function(c){ return segCardHtml(c.start_ms,c.speaker,esc(c.text),"готовая"); }).join(""); if(parsed.rest) html+=segCardHtml(null,"",esc(parsed.rest),"готовая"); box.innerHTML=html; } else { box.className="transcript pre"; box.innerHTML = text?esc(text):'<div class="empty">'+(archiveView==="raw"?"Исходный текст отсутствует":"Очищенный текст ещё не готов")+'</div>'; } } }
   function updateArchiveButtons(){ const has=archiveData||{}; $$("#archiveTabs button").forEach(function(b){ const v=b.dataset.view; b.disabled = v==="raw" ? !has.raw : !has[v]; }); const idle = !(boot&&boot.state&&boot.state.phase&&boot.state.phase!=="idle"); const ok=!!archiveData&&idle; if($("#btnArchiveRefine")) $("#btnArchiveRefine").disabled=!ok; if($("#btnArchiveProtocol")) $("#btnArchiveProtocol").disabled=!ok; if($("#btnArchivePii")) $("#btnArchivePii").disabled=!ok; const hasSel=!!archiveData; if($("#btnArchiveRename")) $("#btnArchiveRename").disabled=!hasSel; if($("#btnArchiveDelete")) $("#btnArchiveDelete").disabled=!hasSel; if($("#btnArchiveExport")) $("#btnArchiveExport").disabled=!archiveData || !String((archiveData||{})[archiveView]||"").trim(); }
   $$("#archiveTabs button").forEach(b => b.addEventListener("click", function(){ if(b.disabled) return; $$("#archiveTabs button").forEach(x=>x.classList.toggle("on",x===b)); archiveView=b.dataset.view; renderArchive(); updateArchiveButtons(); }));
   async function runArchiveProcess(promptId){

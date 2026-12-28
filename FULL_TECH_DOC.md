@@ -4,7 +4,7 @@
 Платформа: Windows 10/11 x86_64  
 Каталог: D:/AI/PROTOFON  
 Логотип: D:/AI/PROTOFON/docs--PROTOFON/Protofon logo orange.png  
-Бинарник: protofon.exe; SHA-256 982FE6E94804B7C160495F516DE2CE315A462142D8583E5CBF074C6909B99E14
+Бинарник: protofon.exe; SHA-256 B297718C94F13FA5D55746183009CADB6164C5BF1F9063D0E7DD35F054AC5D6C
 
 ## 1. Назначение и статус
 
@@ -56,6 +56,7 @@ PROTOFON — локальный десктоп-инструмент для по�
 | llm_server.rs | Управление llama-server.exe: health, прогрев, чат, сон, progress 0..100 |
 | chunking.rs | Нарезка текста на чанки с контекстным перекрытием (CHARS_PER_TOKEN=2.0; max_chars от llm_ctx_size и llm_chunk_ratio) |
 | pii.rs | Словарь замен ПДн (pii_dictionary.json), нормализация/нумерация маркеров [ФИО_1]/[ФАМИЛИЯ_1]/[EMAIL_1]/[ТЕЛЕФОН_1], предупреждения об остатках email/телефона |
+| pii.rs (redaction) | extract_pii_from_llm (маркеры/список) + redact_pii_in_original: детерминированная замена в исходном тексте с сохранением всех строк, регулярки телефона/email/произнесённого email, словарь |
 | engine.rs | Session, Phase, CommitState, Segment, worker, live-запись, streaming_worker_loop для GigaAM |
 | glossary.rs | glossary.json v2, CRUD, импорт/экспорт, компиляция |
 | phonetic.rs | Токенизация, числа, транслитерация, fuzzy, replacements, rollback |
@@ -87,6 +88,7 @@ CommitState { samples_processed, tail, chunk_index, last_flush_ms, pending_audio
 - Draft — гипотеза текущего чанка; committed — Segment со статусом final.
 - take_tail(text, tail_chars) ограничивает текстовый хвост по границе слова и передаётся в SttRequest.tail.
 - Segment: id, start_ms, end_ms, raw, refined, replacements, status, speaker_id, speaker.
+- Дозапись: при наличии сегментов/активного архива start продолжает таймлайн от max(end_ms), recording_base_segments хранит границу новых сегментов; stop перезаписывает тот же .txt, дописывает новые raw-строки в .refined.txt (если есть), .protocol.txt не меняет до повторного «Составить протокол»; повторная обработка идёт по полному тексту (raw или refined); диаризация refine_session_range обрабатывает только новые сегменты с учётом offset.
 
 ### 3.4. STT
 trait SttEngine { name, supports_hotwords, supports_dual_head, transcribe, transcribe_pcm, live_step_ms, unload }.
@@ -95,7 +97,7 @@ trait SttEngine { name, supports_hotwords, supports_dual_head, transcribe, trans
 - ws_transcribe_parsed: протокол [rate i32][samples.len()*4 i32][f32 samples] кадрами по 10240 байт; ответ JSON содержит text/tokens/timestamps; transcribe_pcm работает без WAV-файла.
 - CloudSttEngine: curl -F file=@wav -F model=... <url>, ожидает JSON {"text": ...}.
 - GigaAM supports_dual_head() == true; parse_sherpa_text берёт последнюю содержательную строку stdout.
-- STT progress: 10% валидация, 40% preload, 80% create, 100% готово; отображается в кнопке «Загрузка STT… N%».
+- STT progress: 10% валидация, 40→95% плавно обновляется в ensure_server_with_progress по времени ожидания готовности, 97% create, 100% готово; кнопка «Загрузка STT… N%» со спиннером, state опрашивается каждые 250 мс во время загрузки.
 
 ### 3.5. Диаризация спикеров
 - Diarizer::from_config ищет engines/sherpa/sherpa-onnx-offline-speaker-diarization.exe; модели — <models>/speakers/wespeaker_en_voxceleb_CAM++_LM.onnx и <models>/speakers/pyannote-segmentation-3.0/model.int8.onnx (или model.onnx).
@@ -126,10 +128,10 @@ trait SttEngine { name, supports_hotwords, supports_dual_head, transcribe, trans
 ### 3.8. LLM и постобработка
 trait LlmEngine { name, generate, unload }.
 - Локально: LlamaServerEngine -> llama-server.exe --model <gguf> --host 127.0.0.1 --port <llm_server_port> --ctx-size <llm_ctx_size> --parallel 1 --gpu-layers <llm_gpu_layers> --no-warmup --jinja --reasoning off [--sleep-idle-seconds N]; чат POST /v1/chat/completions.
-- llm_server status: stopped | loading | ready | sleeping | error | cloud; progress 0..100; /health и /props.
+- llm_server status: stopped | loading | ready | sleeping | error | cloud; progress 0..100; loading читается через атомарные LOADING/PROGRESS без блокировки мьютекса SERVER, шкала 10→92% по ожидаемой длительности загрузки (от размера модели), 95→100 после warm; кнопка «Загрузка LLM… N%» со спиннером.
 - Облачно: OpenAiCompatEngine -> curl.exe -sS --max-time 300 -X POST ... --data-binary @- <base_url>/chat/completions; тело через stdin, ответ choices[0].message.content; ошибки API возвращаются текстом.
 - Кнопка «Загрузить LLM» всегда доступна: llm::local_stage_model выбирает локальную модель первого локального этапа (Refine → Protocol → PII); llm_load/llm_warm/prewarm/status работают через него, warm_llm останавливает STT-сервер для освобождения VRAM, run_stage останавливает STT-сервер перед локальным этапом. Если все этапы облачные — llm_load возвращает ok «Облачная LLM не требует загрузки».
-- postprocess::run_stage/run_engine: атомарный захват Phase::PostProcessing (параллельные этапы и запуск записи в этот момент отклоняются), unload STT, выбор шаблона, подстановка {{transcript}}/{{glossary}}/{{date}}, стадийный вызов LLM (чанки для локального refine/PII, один вызов для cloud refine/protocol), очистка markdown-заборов, нормализация маркеров/словарь ПДн, сохранение refined/protocol атомарной записью (tmp+rename); после ответа Phase::Idle.
+- postprocess::run_stage/run_engine: атомарный захват Phase::PostProcessing (параллельные этапы и запуск записи в этот момент отклоняются), unload STT, выбор шаблона, подстановка {{transcript}}/{{glossary}}/{{date}}, стадийный вызов LLM (чанки для локального refine/PII, один вызов для cloud refine/protocol), очистка markdown-заборов, сохранение refined/protocol атомарной записью (tmp+rename); после ответа Phase::Idle. PII-этап: LLM по чанкам возвращает только извлечённые ПДн, затем pii::redact_pii_in_original переносит маркеры на исходный текст (строки не теряются). UI «LLM-текст» и refined-вид архива парсят строки [mm:ss] Спикер: в те же карточки .seg, что raw; протокол остаётся markdown.
 - Готовые шаблоны: refine («Литературная обработка текста»), protocol («Протокол встречи») и pii («Очистка персональных данных»); можно создавать свои .md, встроенные редактируются/сбрасываются, но не удаляются.
 - Модели этапов: config.refine_model / protocol_model / pii_model; "" = как основная LLM (для PII — локальная основная), "cloud" = облачная (только refine/protocol; для PII запрещена), иначе путь к локальному GGUF. При смене модели локальный llama-server перезапускается (ensure_running сравнивает model и ctx_size).
 - Чанки: локальный refine и PII режут текст на чанки (chunking::max_chars = max(500, llm_ctx_size * llm_chunk_ratio.clamp(0.05,0.9) * 2.0)); границы — строки/предложения/слова; перекрытие llm_chunk_overlap_chars передаётся как контекст и не входит в результат; облачный refine и protocol — один вызов; max_tokens чанка = clamp(len/2*1.5+128, 256, 4096).

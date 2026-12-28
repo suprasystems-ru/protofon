@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +32,10 @@ struct ServerState {
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 static LAST_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
 static PROGRESS: AtomicU8 = AtomicU8::new(0);
+static LOADING: AtomicBool = AtomicBool::new(false);
+
+struct LoadGuard;
+impl Drop for LoadGuard { fn drop(&mut self) { LOADING.store(false, Ordering::Relaxed); } }
 
 pub fn exe_path(engines_dir: &Path) -> PathBuf {
     for p in [engines_dir.join("llama").join("llama-server.exe"), engines_dir.join("llama-server.exe"), engines_dir.join("bin").join("llama-server.exe")] {
@@ -100,6 +104,8 @@ pub fn http_post_json(port: u16, path: &str, body: &str, timeout_ms: u64) -> Res
 /// Запускает llama-server, если он ещё не запущен; возвращает признак «только что запущен».
 pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32, ctx_size: u32) -> Result<bool, String> {
     PROGRESS.store(5, Ordering::Relaxed);
+    LOADING.store(true, Ordering::Relaxed);
+    let _loading_guard = LoadGuard;
     if let Ok(mut g) = LAST_EXE.lock() { *g = Some(exe.to_path_buf()); }
     if !exe.exists() { return Err(format!("llama-server не найден: {}", exe.display())); }
     if !model.exists() { return Err(format!("Файл модели LLM не найден: {}", model.display())); }
@@ -141,6 +147,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
     *guard = Some(ServerState { child: Some(child), port, model: model.to_path_buf(), gpu_layers, ctx_size, last_error: String::new() });
     // Ждём готовности /health (до 90 с).
     let start = std::time::Instant::now();
+    let expected_ms = (std::fs::metadata(model).map(|m| m.len() as f64 / 1024.0 / 1024.0).unwrap_or(500.0) * 4.0).clamp(2000.0, 30000.0);
     loop {
         if let Ok(h) = http_get(port, "/health", 1500) {
             if h.contains("ok") { return Ok(true); }
@@ -150,7 +157,7 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
             let _ = stop();
             return Err("llama-server не ответил за 90 секунд".into());
         }
-        let pct = (10 + (start.elapsed().as_secs() * 80 / 90)).min(90) as u8;
+        let pct = (10.0 + (start.elapsed().as_secs_f64() * 1000.0 / expected_ms).min(1.0) * 82.0).min(92.0) as u8;
         PROGRESS.store(pct, Ordering::Relaxed);
         std::thread::sleep(std::time::Duration::from_millis(350));
     }
@@ -158,6 +165,8 @@ pub fn ensure_running(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle
 
 /// Предпрогрев: запуск сервера и лёгкий запрос (max_tokens=1) для загрузки модели в память.
 pub fn warm(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: u32, ctx_size: u32) -> Result<LlmServerStatus, String> {
+    LOADING.store(true, Ordering::Relaxed);
+    let _loading_guard = LoadGuard;
     ensure_running(exe, model, port, gpu_layers, idle_seconds, ctx_size)?;
     PROGRESS.store(95, Ordering::Relaxed);
     let body = serde_json::json!({
@@ -173,8 +182,11 @@ pub fn warm(exe: &Path, model: &Path, port: u16, gpu_layers: i32, idle_seconds: 
 
 /// Текущий статус: stopped / loading / ready / sleeping / error.
 pub fn status(port: u16, model: &Path) -> Result<LlmServerStatus, String> {
-    let guard = SERVER.lock().unwrap();
     let model_s = model.display().to_string();
+    if LOADING.load(Ordering::Relaxed) {
+        return Ok(LlmServerStatus { state: "loading".into(), port, model: model_s, detail: "модель загружается".into(), progress: PROGRESS.load(Ordering::Relaxed).max(5) });
+    }
+    let guard = SERVER.lock().unwrap();
     let alive = guard.as_ref().and_then(|s| s.child.as_ref().map(|_| true)).unwrap_or(false);
     drop(guard);
     match http_get(port, "/props", 1500) {

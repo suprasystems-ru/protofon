@@ -2,7 +2,7 @@
 //! VAD-нарезка с перекрытием, сессия транскрибации.
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use crate::audio::{AudioSink, RingBuffer, TARGET_RATE};
 use crate::config::Config;
@@ -88,6 +88,8 @@ pub struct Session {
     pub stt_progress: std::sync::atomic::AtomicU8,
     pub stop_worker: Arc<AtomicBool>,
     pub worker_running: AtomicBool,
+    pub timeline_offset_ms: AtomicU64,
+    pub recording_base_segments: AtomicUsize,
     pub live: Mutex<Option<LiveDraft>>,
     pub next_id: AtomicU64,
     pub busy: AtomicBool,
@@ -138,6 +140,8 @@ impl Session {
             stt_progress: std::sync::atomic::AtomicU8::new(0),
             stop_worker: Arc::new(AtomicBool::new(true)),
             worker_running: AtomicBool::new(false),
+            timeline_offset_ms: AtomicU64::new(0),
+            recording_base_segments: AtomicUsize::new(0),
             live: Mutex::new(None),
             next_id: AtomicU64::new(1),
             busy: AtomicBool::new(false),
@@ -306,6 +310,35 @@ pub fn save_archive_with_title(root: &std::path::Path, title: &str, text: &str) 
     if title.is_empty() { save_archive(root, text) } else { write_archive_unique(root, Some(title), text) }
 }
 
+/// Атомарно перезаписывает существующий архив (дозапись в конец документа).
+pub fn overwrite_archive(root: &std::path::Path, name: &str, text: &str) -> Result<std::path::PathBuf, String> {
+    let name = archive_name(name)?;
+    let dir = archive_dir(root);
+    let path = dir.join(name);
+    if !path.is_file() { return Err("Транскрибация не найдена".into()); }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    Ok(path)
+}
+
+/// Дописывает новые сырые строки в конец обработанного файла (refined), если он существует.
+pub fn append_archive_processed(root: &std::path::Path, name: &str, kind: &str, extra: &str) -> Result<(), String> {
+    if extra.trim().is_empty() { return Ok(()); }
+    let name = archive_name(name)?;
+    let base = name.strip_suffix(".txt").unwrap_or(name);
+    let path = archive_dir(root).join(format!("{base}.{kind}.txt"));
+    if !path.is_file() { return Ok(()); }
+    let mut cur = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    if !cur.is_empty() && !cur.ends_with('\n') { cur.push('\n'); }
+    cur.push_str(extra.trim_end());
+    cur.push('\n');
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, cur.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    Ok(())
+}
+
 /// Переименовывает архив вместе с файлами refined/protocol. Возвращает новое имя файла.
 pub fn rename_archive(root: &std::path::Path, old_name: &str, new_title: &str) -> Result<String, String> {
     let old_name = archive_name(old_name)?.to_string();
@@ -453,7 +486,13 @@ pub fn start_recording(session: &Arc<Session>) -> Result<(), String> {
     if *phase == Phase::Recording { return Ok(()); }
     if *phase == Phase::PostProcessing { return Err("Дождитесь завершения обработки".into()); }
     if *phase == Phase::Paused { session.sink.ring.lock().unwrap().clear(); session.commit.lock().unwrap().samples_processed = 0; }
-    else { session.set_working_text(None); }
+    else {
+        session.set_working_text(None);
+        let count = session.segments.lock().unwrap().len();
+        session.recording_base_segments.store(count, Ordering::SeqCst);
+    }
+    let offset_ms = session.segments.lock().unwrap().iter().map(|s| s.end_ms).max().unwrap_or(0);
+    session.timeline_offset_ms.store(offset_ms, Ordering::SeqCst);
     *session.live.lock().unwrap() = None;
     // Загружаем только STT.
     let mut stt_guard = session.stt.lock().unwrap();
@@ -550,6 +589,8 @@ pub fn clear_session(session: &Arc<Session>) {
     session.segments.lock().unwrap().clear();
     session.draft_text.lock().unwrap().clear();
     *session.live.lock().unwrap() = None;
+    session.timeline_offset_ms.store(0, Ordering::SeqCst);
+    session.recording_base_segments.store(0, Ordering::SeqCst);
     session.working_text.lock().unwrap().take();
     *session.commit.lock().unwrap() = CommitState::default();
     *session.paused_elapsed_ms.lock().unwrap() = 0;
@@ -609,15 +650,15 @@ fn publish_live(session: &Arc<Session>, start_ms: u64, end_ms: u64, raw: &str) {
     *session.live.lock().unwrap() = Some(LiveDraft { start_ms, end_ms, raw: raw.to_string(), refined: normalized.text, status: "draft".into(), speaker, speaker_id });
 }
 
-fn finalize_live_phrase(session: &Arc<Session>, phrase_words: &mut Vec<Word>, stream_end_s: f64) {
+fn finalize_live_phrase(session: &Arc<Session>, phrase_words: &mut Vec<Word>, stream_end_s: f64, offset_ms: u64) {
     let raw = join_live_text(phrase_words, &[]);
     if !raw.trim().is_empty() {
         let normalized = session.normalize_text(&raw);
         let id = session.next_id.fetch_add(1, Ordering::Relaxed);
         let speaker_id = default_speaker_id();
         let speaker = session.speaker_display(&speaker_id);
-        let start_ms = phrase_words.first().map(|w| (w.start.max(0.0) * 1000.0) as u64).unwrap_or(0);
-        let end_ms = phrase_words.last().map(|w| (w.end.max(0.0) * 1000.0) as u64).unwrap_or((stream_end_s * 1000.0) as u64);
+        let start_ms = phrase_words.first().map(|w| (w.start.max(0.0) * 1000.0) as u64).unwrap_or(0) + offset_ms;
+        let end_ms = phrase_words.last().map(|w| (w.end.max(0.0) * 1000.0) as u64).unwrap_or((stream_end_s * 1000.0) as u64) + offset_ms;
         session.segments.lock().unwrap().push(Segment { id, start_ms, end_ms, raw, refined: normalized.text, replacements: normalized.replacements, status: "final".into(), speaker, speaker_id });
     }
     phrase_words.clear();
@@ -672,6 +713,7 @@ fn streaming_worker_loop(session: &Arc<Session>) {
     let mut phrase_start_s: f64 = 0.0;
     let mut last_voice_s: f64 = 0.0;
     let energy_threshold = session.cfg.vad_threshold.max(0.008);
+    let offset_ms = session.timeline_offset_ms.load(Ordering::SeqCst);
     let win = (0.2 * sr) as usize;
 
     loop {
@@ -698,7 +740,7 @@ fn streaming_worker_loop(session: &Arc<Session>) {
                 phrase_active = true;
                 phrase_words.clear();
                 phrase_start_s = (stream_end_s - tail.len() as f64 / sr).max(0.0);
-                publish_live(session, (phrase_start_s * 1000.0) as u64, (stream_end_s * 1000.0) as u64, "");
+                publish_live(session, (phrase_start_s * 1000.0) as u64 + offset_ms, (stream_end_s * 1000.0) as u64 + offset_ms, "");
             }
         }
         let phrase_dur_ms = ((stream_end_s - phrase_start_s).max(0.0) * 1000.0) as u64;
@@ -711,7 +753,7 @@ fn streaming_worker_loop(session: &Arc<Session>) {
             if let Err(e) = res { session.set_error(e); }
             else {
                 let raw = join_live_text(&phrase_words, committer.pending());
-                publish_live(session, (phrase_start_s * 1000.0) as u64, (stream_end_s * 1000.0) as u64, &raw);
+                publish_live(session, (phrase_start_s * 1000.0) as u64 + offset_ms, (stream_end_s * 1000.0) as u64 + offset_ms, &raw);
             }
         }
         let too_long = phrase_active && ((stream_end_s - phrase_start_s) >= live_cfg.force_s);
@@ -721,7 +763,7 @@ fn streaming_worker_loop(session: &Arc<Session>) {
             session.busy.store(false, Ordering::SeqCst);
             if let Err(e) = res { session.set_error(e); }
             phrase_words.extend(committer.flush());
-            finalize_live_phrase(session, &mut phrase_words, stream_end_s);
+            finalize_live_phrase(session, &mut phrase_words, stream_end_s, offset_ms);
             committer.committed_until = stream_end_s;
             phrase_active = false;
             phrase_start_s = stream_end_s;
@@ -738,8 +780,9 @@ fn streaming_worker_loop(session: &Arc<Session>) {
 
 fn process_chunk(session: &Arc<Session>, chunk: &[f32], start_sample: u64, end_sample: u64, _overlap: usize) {
     if session.busy.swap(true, Ordering::SeqCst) { return; }
-    let start_ms = start_sample * 1000 / TARGET_RATE as u64;
-    let end_ms = end_sample * 1000 / TARGET_RATE as u64;
+    let offset_ms = session.timeline_offset_ms.load(Ordering::SeqCst);
+    let start_ms = start_sample * 1000 / TARGET_RATE as u64 + offset_ms;
+    let end_ms = end_sample * 1000 / TARGET_RATE as u64 + offset_ms;
     let tmp_dir = session.app_root.join("tmp");
     let _ = std::fs::create_dir_all(&tmp_dir);
     let wav = tmp_dir.join("chunk.wav");
@@ -979,5 +1022,32 @@ mod tests {
         assert!(all.contains("успел") || all.contains("параграф"), "unexpected transcript: {all}");
         crate::stt::stop_server();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn append_updates_raw_and_refined_without_touching_old_lines() {
+        let root = std::env::temp_dir().join(format!("protofon-append-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = save_archive_with_title(&root, "meeting", "[00:01] Спикер 1: раз").unwrap();
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap().to_string();
+        save_archive_processed(&root, &name, "refined", "[00:01] Спикер 1: раз").unwrap();
+        overwrite_archive(&root, &name, "[00:01] Спикер 1: раз\n[00:10] Спикер 1: два").unwrap();
+        append_archive_processed(&root, &name, "refined", "[00:10] Спикер 1: два").unwrap();
+        assert_eq!(read_archive(&root, &name).unwrap(), "[00:01] Спикер 1: раз\n[00:10] Спикер 1: два");
+        assert_eq!(read_archive_processed(&root, &name, "refined").unwrap(), "[00:01] Спикер 1: раз\n[00:10] Спикер 1: два\n");
+        assert!(read_archive_processed(&root, &name, "protocol").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn finalize_live_phrase_applies_timeline_offset() {
+        let s = Session::new(Config::default(), Glossary::default(), std::path::PathBuf::from("."), std::path::PathBuf::from("."));
+        let mut words = vec![Word { start: 0.5, end: 0.9, text: "раз".into() }, Word { start: 1.0, end: 1.4, text: "два".into() }];
+        finalize_live_phrase(&s, &mut words, 2.0, 40_000);
+        let segs = s.segments.lock().unwrap();
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].start_ms, 40_500);
+        assert_eq!(segs[0].end_ms, 41_400);
+        assert_eq!(segs[0].raw, "раз два");
     }
 }

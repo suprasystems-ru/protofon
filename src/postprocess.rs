@@ -60,7 +60,7 @@ pub struct PostprocessOutput {
 }
 
 const PROTOCOL_SYSTEM: &str = "Ты — помощник по протоколированию встреч. Отвечай на русском языке.";
-const PII_SYSTEM: &str = "Ты — специалист по защите персональных данных. Верни только обработанный текст без пояснений. Заменяй: ФИО целиком → [ФИО:исходное значение], отдельную фамилию → [ФАМИЛИЯ:исходное значение], email → [EMAIL:исходное значение], телефон → [ТЕЛЕФОН:исходное значение]. Остальной текст не изменяй, не сокращай и не перефразируй.";
+const PII_SYSTEM: &str = "Ты — детектор персональных данных. Не переписывай и не сокращай текст. Верни только список найденных персональных данных, по одному значению на строку, в формате: ФИО: значение / ФАМИЛИЯ: значение / EMAIL: значение / ТЕЛЕФОН: значение. Если персональных данных нет — верни пустой ответ. Ничего не придумывай.";
 
 pub fn stage_for_prompt(prompt_id: &str) -> llm::Stage {
     match prompt_id {
@@ -126,12 +126,30 @@ pub fn run_engine(
     dict: &crate::pii::PiiDictionary,
 ) -> Result<PostprocessOutput, String> {
     let stage = stage_for_prompt(prompt_id);
+    let system = if stage == llm::Stage::Pii { PII_SYSTEM } else { PROTOCOL_SYSTEM };
+    if stage == llm::Stage::Pii {
+        let max_chars = chunking::max_chars(ctx_size, chunk_ratio);
+        let chunks = chunking::chunk_text(input, max_chars, chunk_overlap_chars);
+        if chunks.is_empty() { return Err("Нет текста для обработки".into()); }
+        let total = chunks.len();
+        let mut extracted: Vec<(String, String)> = Vec::new();
+        for (idx, ch) in chunks.iter().enumerate() {
+            let prompt = rendered_chunk_prompt(template_body, &ch.body, &ch.context, glossary, date);
+            let req = LlmRequest { system: system.to_string(), prompt, max_tokens: max_tokens_for(&ch.body) };
+            let raw = engine.generate(&req).map_err(|e| format!("Ошибка LLM на чанке {} из {}: {e}", idx + 1, total))?;
+            let clean = clean_llm_output(&raw, prompt_id);
+            for (cat, val) in crate::pii::extract_pii_from_llm(&clean) {
+                if !extracted.iter().any(|(c, v): &(String, String)| c == &cat && v.eq_ignore_ascii_case(&val)) { extracted.push((cat, val)); }
+            }
+        }
+        let (text, warnings) = crate::pii::redact_pii_in_original(input, &extracted, dict);
+        return Ok(PostprocessOutput { text, prompt_id: prompt_id.to_string(), warnings });
+    }
     let chunked = match stage {
         llm::Stage::Pii => true,
         llm::Stage::Refine => local,
         llm::Stage::Protocol => false,
     };
-    let system = if stage == llm::Stage::Pii { PII_SYSTEM } else { PROTOCOL_SYSTEM };
     let mut text = if chunked {
         let max_chars = chunking::max_chars(ctx_size, chunk_ratio);
         let chunks = chunking::chunk_text(input, max_chars, chunk_overlap_chars);
@@ -153,12 +171,7 @@ pub fn run_engine(
         let raw = engine.generate(&req)?;
         clean_llm_output(&raw, prompt_id)
     };
-    let mut warnings = Vec::new();
-    if stage == llm::Stage::Pii {
-        let (processed, warns) = crate::pii::postprocess_pii_output(&text, dict);
-        text = processed;
-        warnings = warns;
-    }
+    let warnings = Vec::new();
     Ok(PostprocessOutput { text, prompt_id: prompt_id.to_string(), warnings })
 }
 
@@ -198,6 +211,15 @@ pub fn run(session: &Arc<Session>, prompt_id: &str, transcript_override: Option<
 }
 
 /// Собирает весь транскрипт из сегментов (raw или refined).
+pub fn format_raw_segments(segments: &[crate::engine::Segment]) -> String {
+    let mut out = String::new();
+    for s in segments {
+        if !out.is_empty() { out.push('\n'); }
+        out.push_str(&format!("[{}] {}: {}", crate::util::fmt_hms(s.start_ms), s.speaker, s.raw));
+    }
+    out
+}
+
 pub fn full_transcript(session: &Arc<Session>, view: &str) -> String {
     let segs = session.segments.lock().unwrap();
     let mut out = String::new();
@@ -284,15 +306,18 @@ mod tests {
     #[test]
     fn pii_runs_chunks_numbers_markers_and_applies_dictionary() {
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let engine = fake(&calls, |_| "[ФИО:Иван Петров] звонил, почта ivan@example.com, секрет".to_string());
+        let engine = fake(&calls, |_| "ФИО: Иван Петров\nEMAIL: ivan@example.com".to_string());
         let mut dict = crate::pii::PiiDictionary::default();
         dict.add("секрет", "[СКРЫТО]", true).unwrap();
-        let input = "строка\n".repeat(300);
+        let input = format!("{}Иван Петров звонил, почта ivan@example.com, секрет\n{}", "строка\n".repeat(150), "строка\n".repeat(150));
         let out = run_engine("pii", &input, "{{transcript}}", "", "2026", &engine, true, 1000, 0.5, 10, &dict).unwrap();
         assert!(calls.lock().unwrap().len() > 1);
-        assert!(out.text.matches("[ФИО_1]").count() >= 2);
+        assert_eq!(out.text.matches("[ФИО_1]").count(), 1);
+        assert!(out.text.contains("[EMAIL_1]"));
         assert!(out.text.contains("[СКРЫТО]"));
-        assert!(out.warnings.iter().any(|w| w.contains("email")));
+        assert_eq!(out.text.lines().count(), input.lines().count());
+        assert!(out.text.contains("строка"));
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     }
 
     #[test]

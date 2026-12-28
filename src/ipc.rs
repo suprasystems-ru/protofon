@@ -36,14 +36,14 @@ pub fn handle(ctx: &Arc<Ctx>, cmd: &str, payload: &Value) -> Value {
         "state" => { let s = ctx.session(); let mut st = serde_json::to_value(s.state()).unwrap_or(serde_json::Value::Null); if let Ok(v) = serde_json::to_value(crate::postprocess::llm_server_status(&s)) { st["llm_server"] = v; } st },
         "dirs" => dirs(ctx),
         "devices" => devices(),
-        "stt_load" => { let s = ctx.session(); if s.stt_loading.swap(true, std::sync::atomic::Ordering::SeqCst) { return err("STT уже загружается"); } s.stt_progress.store(10, std::sync::atomic::Ordering::SeqCst); if s.cfg.stt_engine != "cloud" { if let Err(e) = crate::stt::validate_local(&s.cfg, &s.model_dir) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&e); } s.stt_progress.store(40, std::sync::atomic::Ordering::SeqCst); if let Err(e) = crate::stt::preload(&s.cfg, &s.model_dir) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&format!("Не удалось загрузить STT: {e}")); } } s.stt_progress.store(80, std::sync::atomic::Ordering::SeqCst); *s.stt.lock().unwrap() = Some(crate::stt::create(&s.cfg, &s.model_dir)); s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst); s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(100, std::sync::atomic::Ordering::SeqCst); ok("STT загружена") },
+        "stt_load" => { let s = ctx.session(); if s.stt_loading.swap(true, std::sync::atomic::Ordering::SeqCst) { return err("STT уже загружается"); } s.stt_progress.store(10, std::sync::atomic::Ordering::SeqCst); if s.cfg.stt_engine != "cloud" { if let Err(e) = crate::stt::validate_local(&s.cfg, &s.model_dir) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&e); } s.stt_progress.store(40, std::sync::atomic::Ordering::SeqCst); if let Err(e) = crate::stt::preload_with_progress(&s.cfg, &s.model_dir, &s.stt_progress) { s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); return err(&format!("Не удалось загрузить STT: {e}")); } } s.stt_progress.store(97, std::sync::atomic::Ordering::SeqCst); *s.stt.lock().unwrap() = Some(crate::stt::create(&s.cfg, &s.model_dir)); s.stt_loaded.store(true, std::sync::atomic::Ordering::SeqCst); s.stt_loading.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(100, std::sync::atomic::Ordering::SeqCst); ok("STT загружена") }
         "stt_reset" => { let s = ctx.session(); engine::stop_recording(&s); *s.stt.lock().unwrap() = None; crate::stt::stop_server(); s.stt_loaded.store(false, std::sync::atomic::Ordering::SeqCst); s.stt_progress.store(0, std::sync::atomic::Ordering::SeqCst); ok("STT выгружена из памяти") },
 "llm_load" => { let s = ctx.session(); match crate::postprocess::warm_llm(&s) { Ok(st) if st.state == "cloud" => ok("Облачная LLM не требует загрузки"), Ok(_) => ok("LLM загружена"), Err(e) => err(&e) } },
         "llm_reset" => { match crate::llm_server::stop() { Ok(_) => ok("LLM выгружена из памяти"), Err(e) => err(&e) } },
         "start" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись начата"), Err(e) => err(&e) } }
         "pause" => { engine::pause_recording(&ctx.session()); ok("Пауза") }
         "resume" => { let s = ctx.session(); match engine::start_recording(&s) { Ok(()) => ok("Запись продолжена"), Err(e) => err(&e) } }
-        "stop" => { let s = ctx.session(); engine::stop_recording(&s); s.set_working_text(None); let rec = s.record_path.lock().map(|x| x.clone()).unwrap_or_default(); if s.cfg.speaker_diarization && !rec.is_empty() && !s.segments.lock().unwrap().is_empty() { match crate::diarize::refine_session(&s, std::path::Path::new(&rec)) { Ok(n) => eprintln!("[speaker] live diarization refined {n} segments"), Err(e) => eprintln!("[speaker] live diarization failed: {e}") } } if !rec.is_empty() { let _ = std::fs::remove_file(&rec); } if let Ok(mut x) = s.record_path.lock() { x.clear(); } let text = crate::postprocess::full_transcript(&s, "raw"); if text.trim().is_empty() { *ctx.active_archive.lock().unwrap()=String::new(); json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""}) } else { let mut title = str_arg(&args, "name"); if title.trim().is_empty() { title = str_arg(&args, "title"); } match engine::save_archive_with_title(&ctx.app_root, &title, &text) { Ok(path) => { let n=path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(); let _ = s.speaker_book_snapshot().save_archive(&path); *ctx.active_archive.lock().unwrap()=n.clone(); json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n}) }, Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")) } } },
+        "stop" => stop_session(ctx, &args),
         "archives_list" => match engine::list_archives(&ctx.app_root) { Ok(items) => json!({"ok":true,"items":items.into_iter().map(|(name,modified)| json!({"name":name,"modified":modified})).collect::<Vec<_>>()}), Err(e) => err(&e) },
         "archive_read" => { let name=str_arg(&args,"name"); match engine::read_archive(&ctx.app_root, &name){Ok(text)=>json!({"ok":true,"name":name,"text":text,"refined":engine::read_archive_processed(&ctx.app_root,&name,"refined").unwrap_or_default(),"protocol":engine::read_archive_processed(&ctx.app_root,&name,"protocol").unwrap_or_default()}),Err(e)=>err(&e)} },
         "archive_rename" => { let name=str_arg(&args,"name"); let title=str_arg(&args,"title"); match engine::rename_archive(&ctx.app_root, &name, &title) { Ok(new_name) => { let mut active=ctx.active_archive.lock().unwrap(); if *active == name { *active = new_name.clone(); } drop(active); json!({"ok":true,"name":new_name,"message":"Транскрибация переименована"}) }, Err(e)=>err(&e) } },
@@ -599,6 +599,53 @@ fn rebuild_session(ctx: &Arc<Ctx>, cfg: &Config, old: &Arc<Session>) -> Arc<Sess
     s
 }
 
+fn stop_session(ctx: &Arc<Ctx>, args: &Value) -> Value {
+    let s = ctx.session();
+    engine::stop_recording(&s);
+    s.set_working_text(None);
+    let rec = s.record_path.lock().map(|x| x.clone()).unwrap_or_default();
+    let base = s.recording_base_segments.load(std::sync::atomic::Ordering::SeqCst);
+    let offset = s.timeline_offset_ms.load(std::sync::atomic::Ordering::SeqCst);
+    if s.cfg.speaker_diarization && !rec.is_empty() && !s.segments.lock().unwrap().is_empty() {
+        match crate::diarize::refine_session_range(&s, std::path::Path::new(&rec), base, offset) {
+            Ok(n) => eprintln!("[speaker] live diarization refined {n} segments"),
+            Err(e) => eprintln!("[speaker] live diarization failed: {e}"),
+        }
+    }
+    if !rec.is_empty() { let _ = std::fs::remove_file(&rec); }
+    if let Ok(mut x) = s.record_path.lock() { x.clear(); }
+    let segs = s.segments.lock().unwrap().clone();
+    let text = crate::postprocess::format_raw_segments(&segs);
+    if text.trim().is_empty() {
+        *ctx.active_archive.lock().unwrap() = String::new();
+        return json!({"ok":true,"message":"Запись остановлена. Речь не распознана — сохранённая транскрибация не создана","name":""});
+    }
+    let active = ctx.active_archive.lock().unwrap().clone();
+    if base > 0 && !active.is_empty() {
+        let new_segs = if base <= segs.len() { &segs[base..] } else { &[] };
+        let new_text = crate::postprocess::format_raw_segments(new_segs);
+        let path = match engine::overwrite_archive(&ctx.app_root, &active, &text) {
+            Ok(p) => p,
+            Err(e) => return err(&format!("Запись остановлена, но архив не обновлён: {e}")),
+        };
+        let _ = s.speaker_book_snapshot().save_archive(&path);
+        let _ = engine::append_archive_processed(&ctx.app_root, &active, "refined", &new_text);
+        let refined = engine::read_archive_processed(&ctx.app_root, &active, "refined").unwrap_or_default();
+        let protocol = engine::read_archive_processed(&ctx.app_root, &active, "protocol").unwrap_or_default();
+        return json!({"ok":true,"message":"Дозапись добавлена в конец транскрибации","name":active,"appended":true,"refined":refined,"protocol":protocol});
+    }
+    let mut title = str_arg(args, "name");
+    if title.trim().is_empty() { title = str_arg(args, "title"); }
+    match engine::save_archive_with_title(&ctx.app_root, &title, &text) {
+        Ok(path) => {
+            let n = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            let _ = s.speaker_book_snapshot().save_archive(&path);
+            *ctx.active_archive.lock().unwrap() = n.clone();
+            json!({"ok":true,"message":"Ваша транскрибация сохранена в разделе «Сохранённые транскрибации»","name":n})
+        }
+        Err(e) => err(&format!("Запись остановлена, но архив не сохранён: {e}")),
+    }
+}
 fn postprocess(ctx: &Arc<Ctx>, args: &Value) -> Value {
     let id = str_arg(args, "prompt_id");
     let stage = crate::postprocess::stage_for_prompt(&id);
