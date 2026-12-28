@@ -4,7 +4,7 @@
 Платформа: Windows 10/11 x86_64  
 Каталог: D:/AI/PROTOFON  
 Логотип: D:/AI/PROTOFON/docs--PROTOFON/Protofon logo orange.png  
-Бинарник: protofon.exe; SHA-256 F48A6464E072DA9386704F42AFFC1E4BCCED58968E181B7E3348B130B3E0C0BC
+Бинарник: protofon.exe; SHA-256 3301EEF0DC52220F584EAA5DD0BAD5F02E4EE3891747B2A621B241E31C2528B0
 
 ## 1. Назначение и статус
 
